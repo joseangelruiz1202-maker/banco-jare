@@ -1,5 +1,5 @@
 // Guarda todo en este teléfono, sin servidor
-window.JARE_V = 156; window.JARE_T = '14.12.1.3';
+window.JARE_V = 157; window.JARE_T = '14.12.1.4';
 {
 const KEY = 'jare:', subs = [], merge = (a, b) => { for (const k in b) a[k] = b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object' ? merge(a[k], b[k]) : b[k]; return a };
 const read = id => { const s = localStorage.getItem(KEY + id); return s ? JSON.parse(s) : undefined };

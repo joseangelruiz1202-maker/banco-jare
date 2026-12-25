@@ -1,6 +1,16 @@
 // PVCJ: lee solo los avisos de tus bancos en tu Gmail. Solo te manda a vos mismo tu reporte semanal. No borra ni cambia correos.
-var CLAVE = '@CLAVE@';
 var DE = @DE@;
+// El primer teléfono que se conecta queda como único dueño. Después de eso nadie más entra, aunque tenga la dirección.
+function entra(p) {
+  var P = PropertiesService.getScriptProperties(), c = LockService.getScriptLock(); c.waitLock(20000);
+  try {
+    var k = P.getProperty('k');
+    if (!k && /^\w{20,}$/.test(p.k || '')) { P.setProperty('k', p.k); k = p.k }
+    if (!k || p.k !== k) return false;
+    if (/^[^\s@"'{}()]+@[^\s@"'{}()]+\.[a-z]{2,}$/.test(p.pay || '')) P.setProperty('pay', p.pay);
+    return true;
+  } finally { c.releaseLock() }
+}
 function salida(x) { return ContentService.createTextOutput(JSON.stringify(x)).setMimeType(ContentService.MimeType.JSON); }
 function doGet() { return ContentService.createTextOutput('El lector de PVCJ funciona.'); }
 function limpio(h) {
@@ -10,7 +20,8 @@ function limpio(h) {
 function doPost(e) {
   try {
     var p = JSON.parse(e.postData.contents);
-    if (p.k !== CLAVE) return salida({ error: 'clave' });
+    if (!entra(p)) return salida({ error: 'clave' });
+    var pay = PropertiesService.getScriptProperties().getProperty('pay'); if (pay && DE.indexOf(pay) < 0) DE.push(pay);
     if (p.op) return salida(copia(p));
     var desde = Math.max(Number(p.desde) || 0, Date.now() - 62 * 864e5), o = Math.max(0, Number(p.o) || 0), L = [];
     var hilos = GmailApp.search('{' + DE.map(function (d) { return 'from:' + d; }).join(' ') + '} after:' + Math.floor(desde / 1000), o, 20);
