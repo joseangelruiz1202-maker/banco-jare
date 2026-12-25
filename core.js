@@ -23,6 +23,8 @@ const Core = {
       case 'sin': case 'ing': case 'sal': case 'ajuste': return [[t.acc, a]];
       case 'tras': return [[t.acc, -a], [t.to, a]];
       case 'cong': return [[t.acc, -a], [t.to, a]];
+      case 'prs': return t.to ? [[t.acc, -a], [t.to, a]] : [[t.acc, -a]];
+      case 'abo': return t.to ? [[t.acc, a], [t.to, -a]] : [[t.acc, a]];
       case 'desc': return [[t.to, -a], [t.acc, a]];
       case 'pago': { const l = loans.find(l => l.id === t.loan); return l ? [[t.acc, -a], [l.src, a]] : [] }
     }
@@ -56,6 +58,32 @@ const Core = {
     }
     const owed = bal > 0 ? Math.ceil(bal + int - 1e-6) : 0;
     return { bal, int, owed, paid, intPaid, closed, covered: covered(), due: due(), late: owed ? Math.max(0, end - dd) : 0, next: covered() >= l.n - 1 ? owed : Math.min(l.cuota, owed) };
+  },
+  // ---- Préstamos a personas: cuotas iguales por semana, quincena o mes ----
+  prFechas(f1, freq, n) {
+    if (freq === 'mes') return Array.from({ length: n }, (_, k) => Core.addMonths(f1, k));
+    if (freq === 'sem') return Array.from({ length: n }, (_, k) => Core.str(Core.day(f1) + 7 * k));
+    // Quincena: el mismo día y 15 días después dentro del mes (15 y 30, 1 y 16, 10 y 25)
+    let y = +f1.slice(0, 4), m = +f1.slice(5, 7), d = +f1.slice(8), D = d >= 30 ? 15 : d > 15 ? d - 15 : d, h = d > 15 ? 1 : 0; const L = [];
+    while (L.length < n) { const last = new Date(y, m, 0).getDate(); L.push(y + '-' + String(m).padStart(2, '0') + '-' + String(Math.min(last, h ? D + 15 : D)).padStart(2, '0')); if (h) { h = 0; if (++m > 12) { m = 1; y++ } } else h = 1 }
+    return L;
+  },
+  // Reparte el total en cuotas; la última ajusta. Devuelve la tasa diaria y la tasa anual efectiva real
+  prPlan(amt, extra, freq, n, d, f1) {
+    const tot = amt + extra, cuota = Math.ceil(tot / n - 1e-9), ult = Math.round((tot - cuota * (n - 1)) * 100) / 100, F = Core.prFechas(f1, freq, n), D = F.map(x => Core.day(x) - Core.day(d)); if (!(ult > 0) || !(D[0] > 0)) return null;
+    const c = k => k === n - 1 ? ult : cuota;
+    const saldo = r => { let b = amt, i = 0, p = 0; D.forEach((x, k) => { i += b * r * (x - p); p = x; const q = c(k), z = Math.min(q, i); i -= z; b -= q - z }); return b + i };
+    let r = 0, ea = 0; if (extra > 0) { let a = 0, b = 1; for (let k = 0; k < 90; k++) { r = (a + b) / 2; saldo(r) > 0 ? b = r : a = r } a = 0; b = 1; while (D.reduce((s, x, k) => s + c(k) * (1 + b) ** (-x / 365), 0) > amt && b < 1e6) b *= 2; for (let k = 0; k < 90; k++) { ea = (a + b) / 2; D.reduce((s, x, k) => s + c(k) * (1 + ea) ** (-x / 365), 0) > amt ? a = ea : b = ea } }
+    return { tot, cuota, ult, F, r, ea: ea * 100 };
+  },
+  // Cómo va un préstamo: cada abono paga primero el interés de los días corridos y luego el capital
+  prEstado(p, abonos, asOf) {
+    const A = [...abonos].sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.at - b.at).filter(t => t.d <= asOf), c2 = x => Math.round(x * 100) / 100, L = []; let bal = p.amt, i = 0, last = Core.day(p.d), paid = 0, ip = 0;
+    for (const t of A) { const x = Math.max(last, Core.day(t.d)); i += bal * p.r * (x - last); last = x; const antes = Math.ceil(bal + i - .01), fin = bal + i - t.amt < .5, z = fin ? Math.max(0, t.amt - bal) : Math.min(t.amt, i); i -= z; bal -= t.amt - z; ip += z; paid += t.amt; if (fin) { bal = 0; i = 0 } L.push({ id: t.id, d: t.d, at: t.at, amt: t.amt, int: c2(z), cap: c2(t.amt - z), antes, queda: Math.max(0, Math.ceil(bal + i - .01)) }) }
+    i += bal * p.r * Math.max(0, Core.day(asOf) - last); const owed = bal + i < .5 ? 0 : Math.ceil(bal + i - .01), F = Core.prFechas(p.f1, p.freq, p.n), due = k => k >= p.n ? p.tot : p.cuota * k;
+    let cov = 0; while (cov < p.n && paid >= due(cov + 1) - .01) cov++;
+    const venc = F.filter(x => x <= asOf).length, atr = owed ? F.slice(cov).filter(x => x < asOf).length : 0, exig = owed ? Math.min(owed, c2(Math.max(0, due(venc) - paid))) : 0, prox = owed ? F[Math.min(cov, p.n - 1)] : null, monto = owed ? (cov >= p.n - 1 ? owed : Math.min(owed, c2(due(cov + 1) - paid))) : 0;
+    return { owed, bal: c2(bal), int: c2(i), paid: c2(paid), ip: c2(ip), cov, atr, exig, prox, monto, dias: atr ? Core.day(asOf) - Core.day(F[cov]) : 0, L, F };
   },
   // Cobros automáticos pendientes hasta hoy
   autopay(s, today, known) {
