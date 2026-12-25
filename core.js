@@ -61,6 +61,7 @@ const Core = {
   },
   // ---- Préstamos a personas: cuotas iguales por semana, quincena o mes ----
   prFechas(f1, freq, n) {
+    if (n === 1) return [f1];
     if (freq === 'mes') return Array.from({ length: n }, (_, k) => Core.addMonths(f1, k));
     if (freq === 'sem') return Array.from({ length: n }, (_, k) => Core.str(Core.day(f1) + 7 * k));
     // Quincena: el mismo día y 15 días después dentro del mes (15 y 30, 1 y 16, 10 y 25)
