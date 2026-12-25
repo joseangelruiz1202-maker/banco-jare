@@ -33,6 +33,18 @@ const vaultOk = next => { const B = Core.balances({ ...S, ...next }); return S.v
 
 /* ---------- Entrada ---------- */
 // La contraseña nunca se guarda: solo una huella con sal que no permite recuperarla
+// Face ID o huella: el teléfono revisa la cara o el dedo; JARE solo recibe si pasó o no
+const FK = 'banco_face', faceGet = () => { try { return localStorage[FK] } catch { } }, rnd = n => crypto.getRandomValues(new Uint8Array(n));
+let faceOK = false; try { PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then(x => { faceOK = x; const c = $('gface'); if (c) c.hidden = !x }) } catch { }
+const faceErr = e => e?.name === 'NotAllowedError' ? 'No se completó. Probá otra vez o usá tu contraseña.' : 'Tu teléfono no dejó usar Face ID. Revisá que esté activado el Llavero de iCloud en Ajustes, o usá tu contraseña.';
+async function faceOn() {
+  const name = S.cfg.lock?.user || 'JARE', c = await navigator.credentials.create({ publicKey: { challenge: rnd(32), rp: { name: 'Banco JARE' }, user: { id: rnd(16), name, displayName: name }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' }, timeout: 60000 } });
+  localStorage[FK] = btoa(String.fromCharCode(...new Uint8Array(c.rawId)));
+}
+async function faceIn() {
+  const id = Uint8Array.from(atob(faceGet()), c => c.charCodeAt(0)), c = await navigator.credentials.get({ publicKey: { challenge: rnd(32), allowCredentials: [{ type: 'public-key', id, transports: ['internal'] }], userVerification: 'required', timeout: 60000 } });
+  if (!(new Uint8Array(c.response.authenticatorData)[32] & 4)) throw { name: 'NotAllowedError' };
+}
 let openGate = false, gateMode = '', tries = 0, waitTo = 0, resume = null, hiddenAt = 0;
 const b64 = u => btoa(String.fromCharCode(...new Uint8Array(u))), un64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 async function digest(pass, salt, it) { const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass.normalize('NFC')), 'PBKDF2', false, ['deriveBits']); return b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: un64(salt), iterations: it }, k, 256)) }
@@ -42,9 +54,17 @@ const checkNew = (p, q) => p.length < 8 ? 'La contraseña necesita al menos 8 ca
 function drawGate() {
   const m = S.cfg.lock ? 'in' : 'new'; if (gateMode === m) return; gateMode = m;
   const usr = `<label>Usuario<input id="g-user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40"></label>`;
-  $('gate').innerHTML = '<img class="marca" src="marca.jpg" alt="Banco JARE, tu respaldo financiero">' + (m === 'in' ? `<h1>Entrá a tu banco</h1><form id="gform">${usr}${pwd('g-pass', 'Contraseña', 'current-password')}<p class="err" id="gerr" role="alert"></p><button class="btn" id="gok">Entrar</button><p class="s mut">Con Face ID o huella: tocá la contraseña, luego la llave del teclado, y escogé JARE.</p></form>`
-    : `<div><h1>Creá tu acceso</h1><p class="mut">Lo vas a usar cada vez que abrás la app.</p></div><form id="gform">${usr}${pwd('g-pass', 'Contraseña nueva', 'new-password')}${pwd('g-pass2', 'Repetí la contraseña', 'new-password')}<button type="button" class="btn alt" id="gcopy">Copiar usuario y contraseña</button><p class="s mut">Guardala en la app Contraseñas de tu iPhone. Después la pegás o la completás con tu cara o tu huella.</p><p class="err" id="gerr" role="alert"></p><button class="btn" id="gok">Crear acceso</button></form>`);
+  $('gate').innerHTML = '<img class="marca" src="marca.jpg" alt="Banco JARE, tu respaldo financiero">' + (m === 'in' ? `<h1>Entrá a tu banco</h1>${faceGet() ? '<button type="button" class="btn" id="gface">Entrar con Face ID o huella</button>' : ''}<form id="gform">${usr}${pwd('g-pass', 'Contraseña', 'current-password')}<p class="err" id="gerr" role="alert"></p><button class="btn${faceGet() ? ' alt' : ''}" id="gok">Entrar${faceGet() ? ' con contraseña' : ''}</button></form>`
+    : `<div><h1>Creá tu acceso</h1><p class="mut">Lo vas a usar cada vez que abrás la app.</p></div><form id="gform">${usr}${pwd('g-pass', 'Contraseña nueva', 'new-password')}${pwd('g-pass2', 'Repetí la contraseña', 'new-password')}<button type="button" class="btn alt" id="gcopy">Copiar usuario y contraseña</button><p class="s mut">Guardala en la app Contraseñas de tu iPhone. En el siguiente paso activás Face ID o la huella.</p><p class="err" id="gerr" role="alert"></p><button class="btn" id="gok">Crear acceso</button></form>`);
   if (m === 'in') try { $('g-user').value = localStorage.banco_user || '' } catch { }
+  const enter = () => { openGate = true; gateMode = ''; $('gate').innerHTML = ''; render(); if (resume) { const r = resume; resume = null; if (!must() || r.f === 'reporte') try { open(r.f, r.a, r.v) } catch { } } nag(); readMail() };
+  $('gate').oninput = () => { const x = $('gerr'); if (x) x.textContent = '' };
+  const gf = $('gface'); if (gf) gf.onclick = async () => { if (gf.disabled) return; gf.disabled = true; $('gerr').textContent = ''; try { await faceIn(); tries = 0; enter() } catch (e) { $('gerr').textContent = faceErr(e) } gf.disabled = false };
+  // Después de entrar con contraseña, ofrece Face ID una sola vez
+  const offer = () => { let no; try { no = localStorage.banco_faceno } catch { } if (!faceOK || faceGet() || no) return enter(); gateMode = 'in';
+    $('gate').innerHTML = '<img class="marca" src="marca.jpg" alt="Banco JARE"><div><h1>Entrá con tu cara o tu huella</h1><p class="mut">La próxima vez no vas a tener que escribir la contraseña.</p></div><form id="gform"><p class="err" id="gerr" role="alert"></p><button type="button" class="btn" id="gfon">Activar Face ID o huella</button><div style="height:12px"></div><button type="button" class="btn alt" id="gfno">Ahora no</button></form>'; scrollTo(0, 0);
+    $('gform').onsubmit = e => e.preventDefault(); $('gfno').onclick = () => { try { localStorage.banco_faceno = 1 } catch { } enter() };
+    $('gfon').onclick = async e => { const b = e.target; b.disabled = true; $('gerr').textContent = ''; try { await faceOn(); enter() } catch (x) { $('gerr').textContent = faceErr(x); b.disabled = false } } };
   $('gform').onsubmit = async e => {
     e.preventDefault(); const u = $('g-user').value.trim().toLowerCase(), p = $('g-pass').value, er = $('gerr'), b = $('gok'); er.textContent = ''; if (b.disabled) return;
     if (!col) { er.textContent = 'Esperá un momento, está conectando.'; return }
@@ -57,11 +77,12 @@ function drawGate() {
         if (!good) { if (++tries % 5 === 0) waitTo = Date.now() + 3e4; er.textContent = 'Usuario o contraseña incorrectos.'; $('g-pass').value = ''; return }
       }
       tries = 0; try { localStorage.banco_user = u } catch { }
-      openGate = true; gateMode = ''; $('gate').innerHTML = ''; render(); if (resume) { const r = resume; resume = null; if (!must() || r.f === 'reporte') try { open(r.f, r.a, r.v) } catch { } } nag(); readMail();
+      if (m === 'new') try { delete localStorage[FK]; delete localStorage.banco_faceno } catch { }
+      offer();
     } catch (x) { console.error(x); er.textContent = fail(x) } finally { b.disabled = false }
   };
 }
-function lockNow() { if (!S.cfg?.lock) return; openGate = false; backQ = false; if ($('dlg').open) $('dlg').close(); $('toast').hidden = true; render() }
+function lockNow() { if (!S.cfg?.lock) return; openGate = false; gateMode = ''; backQ = false; if ($('dlg').open) $('dlg').close(); $('toast').hidden = true; render() }
 
 /* ---------- Pantallas ---------- */
 const sign = t => t.type === 'loan' || t.type === 'tras' || t.type === 'cong' || t.type === 'desc' ? 0 : t.type === 'ajuste' ? Math.sign(t.amt) : ['sin', 'ing', 'sal'].includes(t.type) ? 1 : -1;
@@ -235,7 +256,7 @@ const needDate = () => { const d = V('d'); return !d ? bad('Elegí la fecha.') :
 const F = {
   setup: { html: () => `<h2>Tus dos cuentas</h2>${inp('bank', 'Nombre de tu banco', S.cfg?.name || 'Mi banco', 'maxlength="30"')}${[0, 1].map(i => `<div class="two">${inp('n' + i, 'Cuenta ' + (i + 1), '', 'maxlength="24" placeholder="Ej. ' + ['Sueldo', 'Ahorros'][i] + '"')}${inp('s' + i, 'Saldo de hoy', '', 'inputmode="decimal" placeholder="₡0"')}</div>`).join('')}<p class="s mut">No hace falta poner números de cuenta ni claves.</p>${end('Abrir mi banco')}`,
     async save() { if (S.cfg) return; const accs = [0, 1].map(i => ({ id: 'a' + (i + 1), name: V('n' + i) || bad('Poné un nombre a cada cuenta.'), open: V('s' + i) ? Core.num(V('s' + i)) : 0 })); if (accs.some(a => isNaN(a.open))) bad('Revisá los saldos.'); await put('cfg', { k: 'cfg', name: V('bank') || 'Mi banco', accs, d: Core.today() }) } },
-  cfg: { html: () => `<h2>Ajustes</h2>${inp('bank', 'Nombre de tu banco', S.cfg.name, 'maxlength="30"')}${S.accs.map((a, i) => inp('n' + i, 'Cuenta ' + (i + 1), a.name, 'maxlength="24"')).join('')}<div class="end"><button type="button" class="btn alt" data-f="clave">Cambiar contraseña</button><button type="button" class="btn alt" id="lock">Salir</button></div><div class="end"><button type="button" class="btn alt" data-f="reglas">Alertas y ahorro</button><button type="button" class="btn alt" data-f="revision">Revisar JARE</button></div><div class="end"><button type="button" class="btn alt" data-f="copia">Copia de seguridad</button></div>${end('Guardar')}`,
+  cfg: { html: () => `<h2>Ajustes</h2>${inp('bank', 'Nombre de tu banco', S.cfg.name, 'maxlength="30"')}${S.accs.map((a, i) => inp('n' + i, 'Cuenta ' + (i + 1), a.name, 'maxlength="24"')).join('')}<div class="end"><button type="button" class="btn alt" data-f="clave">Cambiar contraseña</button>${faceOK ? `<button type="button" class="btn alt" id="faceb">${faceGet() ? 'Quitar Face ID' : 'Activar Face ID'}</button>` : ''}<button type="button" class="btn alt" id="lock">Salir</button></div><div class="end"><button type="button" class="btn alt" data-f="reglas">Alertas y ahorro</button><button type="button" class="btn alt" data-f="revision">Revisar JARE</button></div><div class="end"><button type="button" class="btn alt" data-f="copia">Copia de seguridad</button></div>${end('Guardar')}`,
     async save() { await put('cfg', { ...S.cfg, name: V('bank') || 'Mi banco', accs: S.accs.map((a, i) => ({ ...a, name: V('n' + i) || a.name })) }) } },
   reporte: { html() { const B = Core.balances(S), r = S.cfg.rep; return `<h2>Reporte de saldos</h2><p class="mut">Abrí la app de cada banco y escribí el saldo que ves ahora.${r ? ' Último reporte a las ' + esc(hour(r.at)) : ''}</p>${S.accs.map((x, i) => `<div class="rp">${inp('r' + i, esc([x.name, Core.BANKS[S.cfg.mail?.banks?.[x.id]]?.name].filter(Boolean).join(', ')), '', 'inputmode="decimal" placeholder="₡0"')}<p class="s" id="rd${i}">JARE tiene ${money(phys(x.id, B))}</p></div>`).join('')}${fxOk() ? '' : `<div class="rp"><p><b>Tipo de cambio del dólar</b></p><div class="two">${inp('fc', 'Compra', '', 'inputmode="decimal" placeholder="₡0"')}${inp('fv', 'Venta', '', 'inputmode="decimal" placeholder="₡0"')}</div><p class="s mut">Solo una vez al día. Miralo en la app del BCR${r?.fx ? '. El último fue ' + money(r.fx.c) + ' y ' + money(r.fx.v) : ''}.</p></div>`}${must() ? '<p class="s mut">Tenés que enviar este reporte para usar JARE.</p>' : ''}${end('Enviar reporte').replace('>Cerrar<', must() ? '>Salir<' : '>Cerrar<')}` },
     live() { const B = Core.balances(S); S.accs.forEach((x, i) => { const p = phys(x.id, B), n = Core.num(V('r' + i)), d = Math.round((n - p) * 100) / 100; $('rd' + i).textContent = isNaN(n) ? 'JARE tiene ' + money(p) : !d ? 'Calza exacto' : !S.cfg.rep ? 'Se guarda como saldo inicial' : d < 0 ? 'Salieron ' + money(-d) + ' que no has registrado' : 'Entraron ' + money(d) + ' que no has registrado' }) },
@@ -377,6 +398,7 @@ document.addEventListener('click', e => {
   else if (d.fav) { const t = S.tx.find(t => t.id === d.fav); if (t) { $('f-note').value = t.note; $('f-acc').value = t.acc; if (t.cat) $('f-cat').value = t.cat; if (!$('f-amt').value) $('f-amt').value = t.amt } }
   else if (b.id === 'addpay') { open('bill'); backQ = true }
   else if (b.id === 'lock') lockNow();
+  else if (b.id === 'faceb') { if (faceGet()) { delete localStorage[FK]; b.textContent = 'Activar Face ID' } else faceOn().then(() => { b.textContent = 'Quitar Face ID'; $('err').textContent = '' }, x => $('err').textContent = faceErr(x)) }
   else if (b.id === 'bkp') { const docs = structuredClone(raw); if (docs.cfg) delete docs.cfg.lock; dl.save({ filename: 'Copia JARE ' + Core.today() + '.json', data: JSON.stringify({ app: 'JARE', v: 1, d: Core.today(), docs }) }).then(() => { $('err').textContent = '' }, () => { $('err').textContent = 'No se descargó la copia.' }) }
   else if (b.id === 'gcopy') { const u = $('g-user').value.trim(), p = $('g-pass').value; if (!u || !p) $('gerr').textContent = 'Escribí primero el usuario y la contraseña.'; else navigator.clipboard.writeText(u + '\n' + p).then(() => b.textContent = 'Copiado, guardalo ahora', () => $('gerr').textContent = 'No se pudo copiar. Tocá Mostrar y copiala a mano.') }
   else if (b.id === 'eye') { const h = document.body.classList.toggle('hide'); b.setAttribute('aria-pressed', h); try { localStorage.banco_hide = h ? '1' : '' } catch { } }
