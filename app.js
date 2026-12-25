@@ -6,7 +6,7 @@ const money = n => (n < 0 ? '−' : '') + '₡' + Math.abs(n).toLocaleString('es
 const fecha = (d, o = { day: 'numeric', month: 'short', year: 'numeric' }) => new Date(d + 'T12:00:00').toLocaleDateString('es-CR', o);
 const T = { gasto: 'Compra', sin: 'SINPE recibido', sout: 'SINPE enviado', ing: 'Otro ingreso', sal: 'Salario', tras: 'Entre mis cuentas', cong: 'Congelado', desc: 'Descongelado', pago: 'Pago de préstamo', ajuste: 'Ajuste de saldo', loan: 'Préstamo' };
 const CATS = ['Comida', 'Súper', 'Transporte', 'Casa', 'Servicios', 'Salud', 'Ropa', 'Ocio', 'Deudas', 'Otros'];
-const S = { ready: false, cfg: null, accs: [], vaults: [], loans: [], bills: [], tx: [], months: new Set(), known: new Set() };
+const S = { ready: false, cfg: null, accs: [], vaults: [], loans: [], bills: [], cons: [], citas: [], tx: [], months: new Set(), known: new Set() };
 let col = null, dl = null, tab = 'inicio', dlg = null, queue = Promise.resolve(), tt;
 const nid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const name = id => (S.accs.find(a => a.id === id) || S.vaults.find(v => v.id === id))?.name || 'Cuenta';
@@ -41,25 +41,54 @@ async function faceOn() {
   const name = S.cfg.lock?.user || 'JARE', c = await navigator.credentials.create({ publicKey: { challenge: rnd(32), rp: { name: 'Banco JARE' }, user: { id: rnd(16), name, displayName: name }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' }, timeout: 60000 } });
   localStorage[FK] = btoa(String.fromCharCode(...new Uint8Array(c.rawId)));
 }
-async function faceIn() {
-  const id = Uint8Array.from(atob(faceGet()), c => c.charCodeAt(0)), c = await navigator.credentials.get({ publicKey: { challenge: rnd(32), allowCredentials: [{ type: 'public-key', id, transports: ['internal'] }], userVerification: 'required', timeout: 60000 } });
+async function faceIn(signal) {
+  const id = Uint8Array.from(atob(faceGet()), c => c.charCodeAt(0)), c = await navigator.credentials.get({ publicKey: { challenge: rnd(32), allowCredentials: [{ type: 'public-key', id, transports: ['internal'] }], userVerification: 'required', timeout: 60000 }, signal });
   if (!(new Uint8Array(c.response.authenticatorData)[32] & 4)) throw { name: 'NotAllowedError' };
 }
+let faceAc = null, noAuto = false, lastTouch = Date.now();
+const GQ = [['tx', 'sout', 'SINPE', 'M7 3h10v18H7zM11 18h2M10 8h4M12 6v4'], ['tx', 'gasto', 'Compra', 'M5 8h14l-1 12H6zM9 8V6a3 3 0 0 1 6 0v2'], ['quin', '', 'Pagos', 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6'], ['fx', '', 'Dólar', 'M12 3v18M16 7.500C15.500 6 14 5.500 12 5.500c-2.500 0-4 1.200-4 3.200 0 4.300 8 2.300 8 6.600 0 2-1.500 3.200-4 3.200-2.200 0-3.700-.7-4-2.500'], ['cal', '', 'Citas', 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4']];
+const ic = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 let openGate = false, gateMode = '', tries = 0, waitTo = 0, resume = null, hiddenAt = 0;
 const b64 = u => btoa(String.fromCharCode(...new Uint8Array(u))), un64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 async function digest(pass, salt, it) { const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass.normalize('NFC')), 'PBKDF2', false, ['deriveBits']); return b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: un64(salt), iterations: it }, k, 256)) }
 async function makeLock(user, pass) { const salt = b64(crypto.getRandomValues(new Uint8Array(16))), it = 310000; return { user, salt, it, hash: await digest(pass, salt, it) } }
 const pwd = (id, l, ac) => `<label class="pw">${l}<input id="${id}" type="password" autocomplete="${ac}" autocapitalize="none" maxlength="100"><button type="button" data-see="${id}">Mostrar</button></label>`;
 const checkNew = (p, q) => p.length < 8 ? 'La contraseña necesita al menos 8 caracteres.' : p !== q ? 'Las dos contraseñas no son iguales.' : '';
+// Lo que se pidió antes de entrar se abre después, cuando ya no falta el reporte
+function goOn() { if (!resume || dlg || (must() && resume.f !== 'reporte')) return; const r = resume; resume = null; try { open(r.f, r.a || undefined, r.v) } catch { } }
+function forgot() {
+  faceAc?.abort(); const back = () => { gateMode = ''; noAuto = true; drawGate() }, hd = '<img class="marca" src="marca.jpg" alt="Banco JARE">';
+  if (faceGet()) {
+    $('gate').innerHTML = hd + `<div><h1>Poné una contraseña nueva</h1><p class="mut">Tu usuario es ${esc(S.cfg.lock.user)}. Primero confirmá que sos vos.</p></div><p class="err" id="gerr" role="alert"></p><form id="gform"><button type="button" class="btn" id="gck">Confirmar con Face ID</button><div id="gnew" hidden>${pwd('g-pass', 'Contraseña nueva', 'new-password')}${pwd('g-pass2', 'Repetí la contraseña', 'new-password')}<button class="btn" id="gok">Guardar y entrar</button></div></form><button type="button" class="lnk" id="gback">Volver</button>`;
+    let ok = false;
+    $('gck').onclick = async () => { $('gerr').textContent = ''; try { await faceIn(); ok = true; $('gck').hidden = true; $('gnew').hidden = false } catch (e) { $('gerr').textContent = faceErr(e) } };
+    $('gform').onsubmit = async e => { e.preventDefault(); if (!ok || $('gok').disabled) return; const b = checkNew($('g-pass').value, $('g-pass2').value); $('gerr').textContent = b; if (b) return; $('gok').disabled = true; try { const lock = await makeLock(S.cfg.lock.user, $('g-pass').value); await run(() => col.doc('cfg').update({ lock })); tries = 0; waitTo = 0; gateEnter() } catch (x) { $('gerr').textContent = fail(x); $('gok').disabled = false } };
+  } else {
+    $('gate').innerHTML = hd + `<div><h1>¿Olvidaste tu contraseña?</h1></div><form id="gform"><p>Buscala primero en la app <b>Contraseñas</b> de tu iPhone.</p><p>Banco JARE no guarda tu contraseña en ningún lado, por eso nadie te la puede decir.</p><p>Si no aparece, podés empezar de cero y después recuperar tus movimientos con tu copia de seguridad.</p><label>Para borrar todo de este teléfono, escribí BORRAR<input id="g-wipe" autocomplete="off" autocapitalize="characters" maxlength="10"></label><p class="err" id="gerr" role="alert"></p><button class="btn alt" id="gok">Borrar todo y empezar de cero</button></form><button type="button" class="lnk" id="gback">Volver</button>`;
+    $('gform').onsubmit = e => { e.preventDefault(); if ($('g-wipe').value.trim().toUpperCase() !== 'BORRAR') { $('gerr').textContent = 'Escribí BORRAR para confirmar.'; return } for (const k of Object.keys(localStorage)) if (k.startsWith('jare:') || k.startsWith('banco_')) delete localStorage[k]; location.reload() };
+  }
+  $('gback').onclick = back; scrollTo(0, 0);
+}
+let gateEnter = () => { };
 function drawGate() {
   const m = S.cfg.lock ? 'in' : 'new'; if (gateMode === m) return; gateMode = m;
   const usr = `<label>Usuario<input id="g-user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40"></label>`;
-  $('gate').innerHTML = '<img class="marca" src="marca.jpg" alt="Banco JARE, tu respaldo financiero">' + (m === 'in' ? `<h1>Entrá a tu banco</h1>${faceGet() ? '<button type="button" class="btn" id="gface">Entrar con Face ID o huella</button>' : ''}<form id="gform">${usr}${pwd('g-pass', 'Contraseña', 'current-password')}<p class="err" id="gerr" role="alert"></p><button class="btn${faceGet() ? ' alt' : ''}" id="gok">Entrar${faceGet() ? ' con contraseña' : ''}</button></form>`
+  $('gate').innerHTML = '<img class="marca" src="marca.jpg" alt="Banco JARE, tu respaldo financiero">' + (m === 'in' ? `<h1>Hola, ${esc(S.cfg.lock.user)}</h1>${faceGet() ? `<div class="fp"><button type="button" class="btn" id="gface">${ic('M4 8V5.500A1.500 1.500 0 0 1 5.500 4H8M16 4h2.500A1.500 1.500 0 0 1 20 5.500V8M20 16v2.500a1.500 1.500 0 0 1-1.500 1.500H16M8 20H5.500A1.500 1.500 0 0 1 4 18.500V16M9 9.500v1M15 9.500v1M9 14.500c1.700 1.500 4.300 1.500 6 0')}Entrar con Face ID</button><div class="fl"><button type="button" id="gfoff">Quitar Face ID</button><button type="button" id="gshow">Entrar con contraseña</button></div></div>` : ''}<p class="err" id="gerr" role="alert"></p><form id="gform"${faceGet() ? ' hidden' : ''}>${usr}${pwd('g-pass', 'Contraseña', 'current-password')}<button class="btn${faceGet() ? ' alt' : ''}" id="gok">Entrar</button></form><button type="button" class="lnk" id="gforgot">¿Olvidaste tu contraseña?</button><div id="gq">${GQ.map(([f, a, t, d], i) => `<button type="button" data-g="${i}">${ic(d)}${t}</button>`).join('')}</div>`
     : `<div><h1>Creá tu acceso</h1><p class="mut">Lo vas a usar cada vez que abrás la app.</p></div><form id="gform">${usr}${pwd('g-pass', 'Contraseña nueva', 'new-password')}${pwd('g-pass2', 'Repetí la contraseña', 'new-password')}<button type="button" class="btn alt" id="gcopy">Copiar usuario y contraseña</button><p class="s mut">Guardala en la app Contraseñas de tu iPhone. En el siguiente paso activás Face ID o la huella.</p><p class="err" id="gerr" role="alert"></p><button class="btn" id="gok">Crear acceso</button></form>`);
   if (m === 'in') try { $('g-user').value = localStorage.banco_user || '' } catch { }
-  const enter = () => { openGate = true; gateMode = ''; $('gate').innerHTML = ''; render(); if (resume) { const r = resume; resume = null; if (!must() || r.f === 'reporte') try { open(r.f, r.a, r.v) } catch { } } nag(); readMail() };
+  const enter = () => { faceAc?.abort(); faceAc = null; noAuto = false; lastTouch = Date.now(); openGate = true; gateMode = ''; $('gate').innerHTML = ''; render(); goOn(); nag(); readMail() };
   $('gate').oninput = () => { const x = $('gerr'); if (x) x.textContent = '' };
-  const gf = $('gface'); if (gf) gf.onclick = async () => { if (gf.disabled) return; gf.disabled = true; $('gerr').textContent = ''; try { await faceIn(); tries = 0; enter() } catch (e) { $('gerr').textContent = faceErr(e) } gf.disabled = false };
+gateEnter = enter;
+  if (m === 'in') {
+    const face = async auto => { faceAc?.abort(); const ac = faceAc = new AbortController(); $('gerr').textContent = ''; try { await faceIn(ac.signal); if (faceAc !== ac || openGate) return; tries = 0; enter() } catch (e) { if (faceAc === ac && !auto && $('gerr')) $('gerr').textContent = faceErr(e) } };
+    if (faceGet()) {
+      $('gface').onclick = () => face(false); $('gshow').onclick = () => { $('gform').hidden = !$('gform').hidden; if (!$('gform').hidden) $('g-pass').focus() };
+      $('gfoff').onclick = () => { faceAc?.abort(); delete localStorage[FK]; gateMode = ''; drawGate(); $('gerr').textContent = 'Face ID quedó apagado. Entrá con tu contraseña.' };
+      if (!noAuto) setTimeout(() => { if (!openGate && !document.hidden && $('gface') && !faceAc) face(true) }, 1300);
+    }
+    $('gforgot').onclick = forgot;
+    document.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { const [f, a, t] = GQ[b.dataset.g]; resume = { f, a }; if (faceGet()) face(false); else $('gerr').textContent = 'Entrá para abrir ' + t + '.' });
+  }
   // Después de entrar con contraseña, ofrece Face ID una sola vez
   const offer = () => { let no; try { no = localStorage.banco_faceno } catch { } if (!faceOK || faceGet() || no) return enter(); gateMode = 'in';
     $('gate').innerHTML = '<img class="marca" src="marca.jpg" alt="Banco JARE"><div><h1>Entrá con tu cara o tu huella</h1><p class="mut">La próxima vez no vas a tener que escribir la contraseña.</p></div><form id="gform"><p class="err" id="gerr" role="alert"></p><button type="button" class="btn" id="gfon">Activar Face ID o huella</button><div style="height:12px"></div><button type="button" class="btn alt" id="gfno">Ahora no</button></form>'; scrollTo(0, 0);
@@ -82,7 +111,7 @@ function drawGate() {
     } catch (x) { console.error(x); er.textContent = fail(x) } finally { b.disabled = false }
   };
 }
-function lockNow() { if (!S.cfg?.lock) return; openGate = false; gateMode = ''; backQ = false; if ($('dlg').open) $('dlg').close(); $('toast').hidden = true; render() }
+function lockNow(manual) { if (!S.cfg?.lock) return; faceAc?.abort(); faceAc = null; noAuto = !!manual; resume = null; openGate = false; gateMode = ''; backQ = false; if ($('dlg').open) $('dlg').close(); $('toast').hidden = true; render() }
 
 /* ---------- Pantallas ---------- */
 const sign = t => t.type === 'loan' || t.type === 'tras' || t.type === 'cong' || t.type === 'desc' ? 0 : t.type === 'ajuste' ? Math.sign(t.amt) : ['sin', 'ing', 'sal'].includes(t.type) ? 1 : -1;
@@ -95,11 +124,11 @@ const byDay = L => { const g = []; for (const t of L) g.at(-1)?.d === t.d ? g.at
 
 function render() {
   const shut = !!S.cfg && !openGate; $('gate').hidden = !shut;
-  if (shut) { drawGate(); for (const v of ['v-inicio', 'v-mov', 'v-cta', 'v-plan', 'v-pre', 'v-con', 'cfg', 'eye']) $(v).hidden = true; document.querySelector('nav').hidden = true; $('bank').textContent = S.cfg.name; return }
+  if (shut) { drawGate(); for (const v of ['v-inicio', 'v-mov', 'v-cta', 'v-plan', 'v-pre', 'v-con', 'cfg', 'eye', 'askb']) $(v).hidden = true; document.querySelector('nav').hidden = true; $('bank').textContent = S.cfg.name; return }
   $('v-inicio').hidden = false;
   for (const v of ['inicio', 'mov', 'cta', 'plan', 'pre', 'con']) $('v-' + v).hidden = v !== tab || (!S.cfg && v !== 'inicio');
   document.querySelectorAll('nav button').forEach(b => b.dataset.t === (tab === 'cta' ? 'inicio' : tab) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-  document.querySelector('nav').hidden = !S.cfg; $('cfg').hidden = $('eye').hidden = !S.cfg;
+  document.querySelector('nav').hidden = !S.cfg; $('cfg').hidden = $('eye').hidden = $('askb').hidden = !S.cfg;
   $('setup').hidden = !(S.ready && !S.cfg); $('home').hidden = !S.cfg;
   if (!S.cfg) return;
   $('bank').textContent = S.cfg.name;
@@ -117,8 +146,8 @@ function render() {
     $('reps').textContent = !R ? 'Escribí el saldo de tus dos bancos' : 'Último a las ' + hour(R.at) + (due ? '' : nx.getHours() >= 22 || nx.getHours() < 7 ? ', el próximo a las 7:00 a. m.' : ', el próximo a las ' + hour(nx)); $('repg').textContent = 'Reportar'; if (R?.fx) $('reps').textContent += ' Dólar: compra ' + money(R.fx.c) + ', venta ' + money(R.fx.v);
     const ls = S.accs.map(x => loose(x.id)).filter(Boolean); $('exp').innerHTML = ls.map(t => `<button class="row" data-f="exp" data-a="${esc(t.id)}"><span><b>${t.amt < 0 ? 'Salieron' : 'Entraron'} ${money(Math.abs(t.amt))} sin explicar</b><small>${esc(name(t.acc))}</small></span><span class="go">Explicar</span></button>`).join('');
     const low = S.cfg.low > 0 ? S.accs.filter(x => B[x.id] < S.cfg.low) : [];
-    $('alr').innerHTML = low.map(x => `<button class="row" data-f="cuenta" data-a="${esc(x.id)}"><span><b>Saldo bajo en ${esc(x.name)}</b><small>Queda menos de ${money(S.cfg.low)}</small></span><span class="n" style="color:var(--cop)">${money(B[x.id])}</span></button>`).join('') + dups().map(g => `<button class="row" data-f="dup" data-a="${esc(g.at(-1).id)}"><span><b>¿Cobro doble?</b><small>${esc(g[0].note)}, ${g.length} veces ${money(g[0].amt)}</small></span><span class="go">Revisar</span></button>`).join('');
-    $('soon').innerHTML = billList().filter(o => !o.paid && !o.later && o.left <= 3 && billOpen(o.b)).map(billRow).join('');
+    $('alr').innerHTML = low.map(x => `<button class="row" data-f="cuenta" data-a="${esc(x.id)}"><span><b>Saldo bajo en ${esc(x.name)}</b><small>Queda menos de ${money(S.cfg.low)}</small></span><span class="n" style="color:var(--cop)">${money(B[x.id])}</span></button>`).join('') + (LOCAL && S.tx.length > 4 && Date.now() - bkpAt() > 6048e5 ? '<button class="row" data-f="copia"><span><b>Hacé tu copia de seguridad</b><small>Si perdés el teléfono, con ella recuperás todo</small></span><span class="go">Hacerla</span></button>' : '') + dups().map(g => `<button class="row" data-f="dup" data-a="${esc(g.at(-1).id)}"><span><b>¿Cobro doble?</b><small>${esc(g[0].note)}, ${g.length} veces ${money(g[0].amt)}</small></span><span class="go">Revisar</span></button>`).join('');
+    $('soon').innerHTML = billList().filter(o => !o.paid && !o.later && o.left <= 3 && billOpen(o.b)).map(billRow).join('') + citaRows(td, Core.str(Core.day(td) + 3));
     const M = S.cfg.mail; if (LOCAL) { $('mailt').textContent = 'Tus bancos'; $('mailst').textContent = M ? S.accs.map(x => bk(x.id)).filter(Boolean).join(' y ') || 'Sin escoger' : 'Escogé de qué banco es cada cuenta'; $('mailgo').textContent = M ? 'Cambiar' : 'Escoger'; $('mailnow').hidden = $('atj').hidden = true } else { $('mailt').textContent = M ? M.addr : 'Leer avisos de mi Gmail';
     $('mailst').textContent = !M ? 'Tocá para activarlo' : mailMsg || 'Activado'; $('mailgo').textContent = M ? 'Cambiar' : 'Activar'; $('mailnow').hidden = !M; }
     $('pend').innerHTML = pend.length ? `<p class="day">${pend.length === 1 ? 'Un aviso' : pend.length + ' avisos'} por revisar</p>` + pend.map(p => `<button class="row" data-f="rev" data-a="${esc(p.id)}"><span><b>${esc(p.note)}</b><small>${esc(T[p.type] + ', ' + fecha(p.d))}</small></span><span class="n">${p.amt > 0 ? money(p.amt) : 'Falta monto'}</span></button>`).join('') : '';
@@ -132,7 +161,7 @@ function render() {
 <div class="bar"><i style="width:${Math.max(0, Math.min(100, 100 - st.bal / l.amt * 100))}%"></i></div>
 ${st.late ? `<p class="late">La cuota venció el ${esc(fecha(st.due))}. ${l.mora ? 'Está corriendo mora.' : ''}</p>` : ''}
 <div class="kv"><span>Próxima cuota<b>${money(st.next)}</b></span><span>Se cobra<b>${esc(fecha(st.due))}</b></span><span>Cuotas cubiertas<b>${st.covered} de ${l.n}</b></span><span>Interés anual<b>${l.rate}%${l.mora ? ' + ' + l.mora + '% de mora' : ''}</b></span><span>Interés pagado<b>${money(Math.round(st.intPaid))}</b></span><span>Cobro automático<b>${l.auto ? 'Sí, de ' + esc(name(l.dst)) : 'No'}</b></span></div>
-<div class="acts"><button data-f="pay" data-a="${esc(l.id)}">Pagar</button><button class="g" data-auto="${esc(l.id)}">${l.auto ? 'Quitar' : 'Activar'} cobro automático</button></div></article>`
+<div class="acts"><button data-f="pay" data-a="${esc(l.id)}">Pagar</button><button class="g" data-auto="${esc(l.id)}">${l.auto ? 'Quitar' : 'Activar'} cobro automático</button><button class="g" data-f="tabla" data-a="${esc(l.id)}">Tabla de cuotas</button></div></article>`
     : `<article class="card off"><h3>${esc(l.name)}</h3><p class="s">Cancelado${st.closed ? ' el ' + esc(fecha(st.closed)) : ''}. Pediste ${money(l.amt)} y pagaste ${money(Math.round(st.intPaid))} de interés a tu banco.</p></article>`).join('')
     || '<div class="card l"><h3>Prestate a vos mismo, en serio</h3><p>Sacás plata de una cuenta congelada o de una de tus cuentas y la devolvés en cuotas con intereses. El interés vuelve a donde salió la plata, así que tu ahorro crece.</p></div>';
   if (tab === 'con') $('vaults').innerHTML = S.vaults.map(v => {
@@ -186,6 +215,7 @@ function renderPlan(B, L) {
   const td = Core.day(Core.today()), ev = [];
   for (const o of coming()) ev.push([o.due, o.b.name, o.b.amt]);
   for (const o of L) if (o.st.owed) ev.push([o.st.due, 'Cuota de ' + o.l.name, o.st.next]);
+  for (const c of S.citas) ev.push([c.d, c.name + (c.h ? ', ' + c.h : ''), null]);
   for (const v of S.vaults) if (v.until) ev.push([v.until, 'Se libera ' + v.name, null]);
   const qp = quinPays(), qd = S.cfg.quin?.k === quin().k; $('qt').textContent = quinTxt(quin()); $('qn').textContent = money(qp.reduce((x, p) => x + p.x, 0)); $('qs').textContent = !qp.length ? 'No quedan pagos en esta quincena.' : (qp.length === 1 ? 'Un pago' : qp.length + ' pagos') + ' por hacer.' + (qd ? (LOCAL ? ' Ya los revisaste el ' : ' Te mandé el correo el ') + fecha(dayOf(S.cfg.quin.at), { day: 'numeric', month: 'long' }) + '.' : '');
   $('agenda').innerHTML = ev.filter(e => Core.day(e[0]) <= td + 30 && (e[2] !== null || Core.day(e[0]) >= td)).sort((x, y) => x[0] < y[0] ? -1 : 1).map(e => `<div class="row"><span><b>${esc(e[1])}</b><small>${esc(fecha(e[0], { weekday: 'long', day: 'numeric', month: 'long' }))}${Core.day(e[0]) < td ? ', atrasado' : ''}</small></span><span class="n">${e[2] === null ? '' : money(e[2])}</span></div>`).join('') || '<p class="mut" style="padding:18px">No hay pagos ni fechas en los próximos 30 días.</p>';
@@ -264,7 +294,7 @@ const F = {
       S.accs.forEach((x, i) => { const n = Core.num(V('r' + i)); if (isNaN(n)) bad('Falta el saldo de ' + x.name + '.'); real[x.id] = n; const d = Math.round((n - phys(x.id, B)) * 100) / 100; if (d) todo.push([x.id, d]) });
       let fx = S.cfg.rep?.fx; if (!fxOk()) { const c = Core.num(V('fc')), v = Core.num(V('fv')); if (!(c > 0)) bad('Falta el tipo de cambio de compra.'); if (!(v > 0)) bad('Falta el tipo de cambio de venta.'); if (c < 100 || v > 2000) bad('Revisá el tipo de cambio. Va en colones por un dólar.'); if (v < c) bad('La venta no puede ser menor que la compra. Revisá si los pusiste al revés.'); fx = { c, v, d: Core.today() } }
       if (first) for (const [acc, amt] of todo) await putTx({ id: nid(), type: 'ajuste', acc, amt, note: 'Saldo inicial', d: Core.today(), at: Date.now() }); else await settle(todo.map(([p, d]) => [p, -d]));
-      await run(() => col.doc('cfg').update({ rep: { at: Date.now(), real, fx }, usd: fx.v })); tab = tab === 'cta' ? 'cta' : 'inicio'; return first || !todo.length ? 'Reporte enviado. Todo calza.' : 'Reporte enviado. Falta explicar ' + (todo.length === 1 ? 'una diferencia.' : 'dos diferencias.') } },
+      await run(() => col.doc('cfg').update({ rep: { at: Date.now(), real, fx }, usd: fx.v, fxh: { [fx.d]: { c: fx.c, v: fx.v } } })); tab = tab === 'cta' ? 'cta' : 'inicio'; return first || !todo.length ? 'Reporte enviado. Todo calza.' : 'Reporte enviado. Falta explicar ' + (todo.length === 1 ? 'una diferencia.' : 'dos diferencias.') } },
   exp: { html(a) { const t = S.tx.find(t => t.id === a), out = t.amt < 0, other = S.accs.find(x => x.id !== t.acc), bn = S.cfg.mail?.banks?.[t.acc] === 'bn'; return `<h2>${out ? 'Salieron' : 'Entraron'} ${money(Math.abs(t.amt))}</h2><p class="mut">En ${esc(name(t.acc))}. Contá qué fue. Si fueron varios movimientos, registralos uno por uno.</p>${sel('type', '¿Qué fue?', (out ? ['gasto', 'sout', 'tras'] : ['sin', 'sal', 'ing', 'tras']).map(k => [k, k === 'tras' ? (out ? 'Lo pasé a ' : 'Vino de ') + (other?.name || 'otra cuenta') : T[k]]), out ? 'gasto' : bn ? 'sin' : 'ing')}${amtI(Math.abs(t.amt))}<div id="wcat">${sel('cat', 'Categoría', CATS.map(c => [c, c]), 'Comida')}</div>${inp('note', 'Detalle', '', 'maxlength="80" placeholder="Dónde, de quién o para qué"')}${end('Guardar')}` },
     live() { $('wcat').hidden = V('type') !== 'gasto' },
     async save(a) { const t = S.tx.find(t => t.id === a), amt = need(), type = V('type'), out = t.amt < 0, other = S.accs.find(x => x.id !== t.acc)?.id; if (amt > Math.abs(t.amt)) bad('Solo falta explicar ' + money(Math.abs(t.amt)) + '.');
@@ -299,7 +329,7 @@ const F = {
       return `<h2>${bad ? (bad === 1 ? 'Hay una cosa' : 'Hay ' + bad + ' cosas') + ' por atender' : 'Todo en orden'}</h2><div class="box" style="margin:0">${rs.map(r => `<div class="row"><span><b>${r[0]}</b></span><span class="${r[1] ? 'pos' : ''}" style="${r[1] ? '' : 'color:var(--cop)'}">${r[1] ? 'Bien' : 'Revisar'}</span></div>`).join('')}</div><p class="s mut">Revisado: movimientos ${S.tx.length}, préstamos ${S.loans.length}, congeladas ${S.vaults.length}.</p>${end('')}` }, async save() { } },
   copia: { html: () => `<h2>Copia de seguridad</h2><p class="mut">${LOCAL ? 'Tus datos están solo en este teléfono. Hacé una copia cada semana y guardala en Archivos o en iCloud.' : 'Tus datos ya se guardan solos. Esta copia es un respaldo extra que podés guardar en Archivos.'} No incluye tu contraseña.</p>${dl ? '<button type="button" class="btn alt" id="bkp">Descargar copia</button>' : '<p class="s mut">Para descargar la copia, abrí JARE en el navegador.</p>'}<label>Recuperar desde una copia<input type="file" id="bkfile" accept=".json,application/json"></label><p class="s mut">Solo agrega lo que falte. No borra ni cambia lo que ya tenés.</p>${end('Recuperar')}`,
     async save() { const f = $('bkfile').files[0]; if (!f) bad('Escogé el archivo de la copia.'); let j; try { j = JSON.parse(await f.text()) } catch { bad('Ese archivo no es una copia de JARE.') } if (j?.app !== 'JARE' || !j.docs || typeof j.docs !== 'object') bad('Ese archivo no es una copia de JARE.');
-      let n = 0; for (const [id, x] of Object.entries(j.docs)) { if (!/^[\w-]{1,80}$/.test(id) || !['vault', 'loan', 'bill', 'mes'].includes(x?.k)) continue; const cur = raw[id];
+      let n = 0; for (const [id, x] of Object.entries(j.docs)) { if (!/^[\w-]{1,80}$/.test(id) || !['vault', 'loan', 'bill', 'con', 'cita', 'mes'].includes(x?.k)) continue; const cur = raw[id];
         if (!cur) { await put(id, x); n += x.k === 'mes' ? Object.keys(x.tx || {}).length : 1 } else if (x.k === 'mes') { const tx = Object.fromEntries(Object.entries(x.tx || {}).filter(([i]) => !S.known.has(i))), c = Object.keys(tx).length; if (c) { await run(() => col.doc(id).update({ tx })); n += c } } }
       return n ? 'Recuperé ' + n + (n === 1 ? ' dato' : ' datos') : 'No faltaba nada' } },
   estado: { html() { const w = oneView(); return `<h2>Estado de cuenta</h2><p class="mut">${esc(oneName())}, ${esc(w.m ? fecha(w.m + '-01', { month: 'long', year: 'numeric' }) : 'todos los movimientos')}</p><div class="box" style="margin:0;background:var(--pan2)">${[['Saldo al empezar', w.before], ['Entró', w.inn], ['Salió', w.out], ['Saldo final', w.end]].map(([t, n]) => `<div class="row"><span>${t}</span><span class="n">${money(n)}</span></div>`).join('')}</div><p class="s mut">${LOCAL ? 'Podés mandarla por correo o WhatsApp. Lleva' : 'Te llega'} una imagen con los movimientos y un archivo para Excel. Para otro mes, cambialo antes en la lista.</p>${end(w.L.length ? (LOCAL ? 'Compartir' : 'Mandarme el correo') : '')}` },
@@ -318,10 +348,10 @@ const F = {
     async save() { const t = V('txt'); if (!t) bad('Pegá el mensaje primero.'); const r = Core.sms(t); open('tx', r.type, { amt: r.amt ? String(r.amt) : '', note: r.note }); $('err').textContent = r.usd ? 'El aviso está en dólares. Escribí el monto en colones.' : r.amt ? '' : 'No encontré el monto. Escribilo vos.'; return 'keep' } },
   tx: { html(a) { const e = S.tx.find(t => t.id === a), t = e || { type: a || 'gasto', d: Core.today(), acc: defAcc(a) || (() => { try { return localStorage.banco_acc } catch { } })() || S.accs[0].id };
       return `<h2>${e ? 'Editar movimiento' : 'Nuevo movimiento'}</h2>${sel('type', 'Tipo', ['gasto', 'sin', 'sout', 'sal', 'ing', 'tras'].map(k => [k, T[k]]), t.type)}${amtI(e ? e.amt : '')}<div class="two">${sel('acc', '<span id="lacc">Cuenta</span>', accL(), t.acc)}<div id="wto">${sel('to', 'Hacia', accL(), t.to || S.accs.find(x => x.id !== t.acc)?.id)}</div><div id="wcat">${sel('cat', 'Categoría', CATS.map(c => [c, c]), t.cat || 'Comida')}</div></div>${e ? '' : '<div class="chips" id="fav"></div>'}${inp('note', 'Detalle', t.note || '', 'maxlength="80" placeholder="Dónde, de quién o para qué"')}${inp('d', 'Fecha', t.d, 'type="date"')}${end('Guardar')}` },
-    live(ev) { const k = V('type'); if (ev?.target.id === 'f-type' && dlg.f === 'tx' && !S.tx.some(t => t.id === dlg.a)) { const d = defAcc(k); if (d) { $('f-acc').value = d; if (V('to') === d) $('f-to').value = S.accs.find(x => x.id !== d)?.id } } $('wto').hidden = k !== 'tras'; $('wcat').hidden = k !== 'gasto'; $('lacc').textContent = k === 'tras' ? 'Desde' : 'Cuenta'; if ($('fav') && $('fav').dataset.k !== k) { $('fav').dataset.k = k; const g = {}; for (const t of S.tx) if (t.type === k && t.note) (g[t.note.trim().toLowerCase()] ||= []).push(t); $('fav').innerHTML = Object.values(g).filter(x => x.length > 1).sort((x, y) => y.length - x.length).slice(0, 4).map(x => { const t = x.sort((p, q) => q.at - p.at)[0]; return `<button type="button" data-fav="${esc(t.id)}">${esc(t.note)}</button>` }).join('') } },
+    live(ev) { const k = V('type'); if (ev?.target.id === 'f-type' && dlg.f === 'tx' && !S.tx.some(t => t.id === dlg.a)) { const d = defAcc(k); if (d) { $('f-acc').value = d; if (V('to') === d) $('f-to').value = S.accs.find(x => x.id !== d)?.id } } $('wto').hidden = k !== 'tras'; $('wcat').hidden = k !== 'gasto'; $('lacc').textContent = k === 'tras' ? 'Desde' : 'Cuenta'; if ($('fav') && $('fav').dataset.k !== k) { $('fav').dataset.k = k; const g = {}; for (const t of S.tx) if (t.type === k && t.note) (g[t.note.trim().toLowerCase()] ||= []).push(t); $('fav').innerHTML = (k === 'sin' || k === 'sout' ? S.cons.map(c => { delete g[c.name.trim().toLowerCase()]; return `<button type="button" data-con="${esc(c.id)}">${esc(c.name)}</button>` }).join('') : '') + Object.values(g).filter(x => x.length > 1).sort((x, y) => y.length - x.length).slice(0, 4).map(x => { const t = x.sort((p, q) => q.at - p.at)[0]; return `<button type="button" data-fav="${esc(t.id)}">${esc(t.note)}</button>` }).join('') } },
     async save(a) { const e = S.tx.find(t => t.id === a), type = V('type'), t = { id: e?.id || (dlg.id ||= nid()), type, amt: need(), acc: V('acc'), to: type === 'tras' ? V('to') : null, cat: type === 'gasto' ? V('cat') : null, note: V('note'), d: needDate(), at: e?.at || Date.now(), ...(e && { m: e.m }) };
       if (t.to === t.acc) bad('Elegí dos cuentas distintas.'); const L = e ? [] : Core.legs(t, S.loans), hit = L.length === 1 && loose(t.acc)?.amt === L[0][1]; await putTx(t); if (hit) await settle(L); if (e || type === 'gasto') await round(t); if (e || type === 'sal') await payday(t); try { if (type === 'gasto' || type === 'sout') localStorage.banco_acc = t.acc } catch { } return 'Guardado: ' + T[type] + ' de ' + money(t.amt) } },
-  ver: { html(a) { const t = allTx().find(t => t.id === a), own = ['gasto', 'sin', 'sout', 'sal', 'ing', 'tras'].includes(t.type); return `<h2>${esc(t.note || T[t.type])}</h2><p class="n" style="font-size:34px">${money(t.amt)}</p><p>${esc(T[t.type])}, ${esc(fecha(t.d))}</p>${t.type === 'loan' ? '<p class="s mut">Si lo borrás, también se quitan sus pagos.</p>' : ''}${end(own ? 'Editar' : '', '<button type="button" class="btn alt" id="del">Borrar</button>')}` },
+  ver: { html(a) { const t = allTx().find(t => t.id === a), own = ['gasto', 'sin', 'sout', 'sal', 'ing', 'tras'].includes(t.type); return `<h2>${esc(t.note || T[t.type])}</h2><p class="n" style="font-size:34px">${money(t.amt)}</p><p>${esc(T[t.type])}, ${esc(fecha(t.d))}</p>${t.type === 'loan' ? '<p class="s mut">Si lo borrás, también se quitan sus pagos.</p>' : ''}<button type="button" class="btn alt" data-share="${esc(t.id)}">Compartir registro</button>${end(own ? 'Editar' : '', '<button type="button" class="btn alt" id="del">Borrar</button>')}` },
     async save(a) { open('tx', a); return 'keep' },
     async del(a) { const l = S.loans.find(l => l.id === a), t = S.tx.find(t => t.id === a);
       if (!vaultOk(l ? { loans: S.loans.filter(x => x !== l) } : { tx: S.tx.filter(x => x !== t) })) bad('No se puede borrar: una cuenta congelada quedaría en negativo.');
@@ -350,6 +380,74 @@ const F = {
     async save(a) { const l = S.loans.find(l => l.id === a), st = Core.loan(l, S.tx, Core.today()), amt = needInt(), acc = V('acc'); if (amt > st.owed) bad('Solo debés ' + money(st.owed) + '.'); if (amt > Core.balances(S)[acc]) bad('No hay tanto disponible en ' + name(acc) + '.');
       const to = S.vaults.find(v => v.id === l.src)?.acc || l.src; await putTx({ id: dlg.id ||= nid(), type: 'pago', loan: a, acc, amt, note: l.name, d: Core.today(), at: Date.now() }); return to !== acc ? `Pago registrado. Pasá ${money(amt)} de ${name(acc)} a ${name(to)} en tu banco real.` : 'Pago registrado: ' + money(amt) } }
 };
+/* ---------- Contactos, dólar, calendario, tabla de cuotas y preguntas ---------- */
+const nz = s => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+const usd = n => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const tel = t => t.slice(0, 4) + '-' + t.slice(4);
+const redraw = () => { $('form').innerHTML = F[dlg.f].html(dlg.a); F[dlg.f].live?.() };
+const citaRows = (a, b) => S.citas.filter(c => c.d >= a && c.d <= b).sort((x, y) => (x.d + x.h < y.d + y.h ? -1 : 1)).map(c => `<button class="row" type="button" data-f="cita" data-a="${esc(c.id)}"><span><b>${esc(c.name)}</b><small>${c.d === Core.today() ? 'Hoy' : esc(fecha(c.d, { weekday: 'long', day: 'numeric', month: 'long' }))}${c.h ? ', ' + esc(c.h) : ''}</small></span><span class="go">Ver</span></button>`).join('');
+const ofCon = c => S.tx.filter(t => (t.type === 'sin' || t.type === 'sout') && (' ' + nz(t.note) + ' ').includes(' ' + nz(c.name) + ' '));
+const sumT = (L, k) => Math.round(L.filter(t => k.includes(t.type)).reduce((x, t) => x + t.amt, 0) * 100) / 100;
+let calM = '', calD = '';
+// Todo lo que cae en un día
+function dayEv(d) {
+  const ym = d.slice(0, 7), E = [];
+  for (const c of S.citas) if (c.d === d) E.push({ n: c.name, s: c.h || 'Recordatorio', f: 'cita', a: c.id });
+  for (const b of S.bills) if (billOpen(b)) for (const o of occ(b, ym)) if (o.due === d && (o.paid || o.due >= dayOf(b.at))) E.push({ n: b.name, s: o.paid ? 'Pagado' : 'Pago pendiente', x: b.amt, f: 'bill', a: b.id });
+  for (const l of S.loans) { const st = Core.loan(l, S.tx, Core.today()); if (st.owed && st.due === d) E.push({ n: 'Cuota de ' + l.name, s: 'Préstamo', x: st.next, f: 'pay', a: l.id }) }
+  for (const v of S.vaults) if (v.until === d) E.push({ n: 'Se libera ' + v.name, s: 'Congelada' });
+  return E;
+}
+Object.assign(F, {
+  cons: { html: () => `<h2>Contactos SINPE</h2>${S.cons.length ? `<div class="box" style="margin:0;background:var(--pan2)">${[...S.cons].sort((a, b) => nz(a.name) < nz(b.name) ? -1 : 1).map(c => `<button type="button" class="row" data-f="conv" data-a="${esc(c.id)}"><span><b>${esc(c.name)}</b><small>${esc(tel(c.tel))}</small></span><span class="go">Ver</span></button>`).join('')}</div>` : '<p class="mut">Guardá a la gente que te manda o a la que le mandás SINPE. Después los escogés con un toque y ves cuánto se han pasado.</p>'}<button type="button" class="btn" data-f="con">Agregar contacto</button>${end('')}`, async save() { } },
+  con: { html(a) { const c = S.cons.find(c => c.id === a); return `<h2>${c ? 'Editar contacto' : 'Nuevo contacto'}</h2>${inp('note', 'Nombre', c?.name || '', 'maxlength="40" placeholder="Ej. Mamá"')}${inp('tel', 'Teléfono SINPE', c ? tel(c.tel) : '', 'type="tel" inputmode="tel" maxlength="16" placeholder="8888-8888"')}${end('Guardar', c ? '<button type="button" class="btn alt" id="del">Borrar</button>' : '')}` },
+    async save(a) { const nm = V('note') || bad('Poné el nombre.'), t = V('tel').replace(/\D/g, '').replace(/^506(?=\d{8}$)/, ''), c = S.cons.find(c => c.id === a); if (!/^[2-9]\d{7}$/.test(t)) bad('El teléfono lleva 8 números.'); if (S.cons.some(x => x.id !== a && x.tel === t)) bad('Ese teléfono ya está guardado.'); await put(a || (dlg.id ||= 'c' + nid()), { k: 'con', name: nm, tel: t, at: c?.at || Date.now() }); open('cons'); return 'keep' },
+    async del(a) { const { id, ...x } = S.cons.find(c => c.id === a); await put(id, { ...x, del: true }); toast('Contacto borrado', () => put(id, x)) } },
+  conv: { html(a) { const c = S.cons.find(c => c.id === a), L = ofCon(c), M = L.filter(t => t.d.startsWith(Core.today().slice(0, 7))), box = (t, K) => `<div class="row"><span>${t}</span><span class="n">${money(K)}</span></div>`; return `<h2>${esc(c.name)}</h2><p class="n" style="font-size:24px">${esc(tel(c.tel))}</p><div class="end"><button type="button" class="btn" data-go="tx|sout|${esc(c.id)}">Le mandé</button><button type="button" class="btn alt" data-go="tx|sin|${esc(c.id)}">Me mandó</button></div><div class="box" style="margin:0;background:var(--pan2)">${box('Le mandaste este mes', sumT(M, ['sout'])) + box('Te mandó este mes', sumT(M, ['sin'])) + box('Le has mandado en total', sumT(L, ['sout'])) + box('Te ha mandado en total', sumT(L, ['sin']))}</div><button type="button" class="btn alt" data-tel="${esc(c.tel)}">Copiar número para pegarlo en tu banco</button>${end('Editar')}` }, async save(a) { open('con', a); return 'keep' } },
+  fx: { html() { const f = S.cfg.rep?.fx, H = Object.entries(S.cfg.fxh || {}).sort((a, b) => a[0] < b[0] ? 1 : -1).slice(0, 7); return `<h2>Dólar</h2>${f ? `<p class="mut">${f.d === Core.today() ? 'Hoy' : 'Del ' + esc(fecha(f.d))}: compra ${money(f.c)}, venta ${money(f.v)}</p>${inp('us', 'Dólares', '', 'inputmode="decimal" placeholder="$0"')}<div class="calc" id="uc"></div>${inp('cr', 'Colones', '', 'inputmode="decimal" placeholder="₡0"')}<div class="calc" id="cc"></div>` : '<p class="mut">Escribí el tipo de cambio en tu próximo reporte y aquí te hago la cuenta.</p>'}${H.length > 1 ? `<div class="box" style="margin:0;background:var(--pan2)">${H.map(([d, x], i) => { const p = H[i + 1]?.[1], q = p ? Math.round((x.v - p.v) * 100) / 100 : 0; return `<div class="row"><span><b>${esc(fecha(d, { day: 'numeric', month: 'long' }))}</b><small>${!p ? '' : q ? (q > 0 ? 'Subió ' : 'Bajó ') + money(Math.abs(q)) : 'Igual'}</small></span><span class="n">${money(x.c)} / ${money(x.v)}</span></div>` }).join('')}</div>` : ''}${end('')}` },
+    live() { const f = S.cfg.rep?.fx; if (!f) return; const u = Core.num(V('us')), c = Core.num(V('cr')), R = n => money(Math.round(n)); $('uc').innerHTML = u > 0 ? `<p>Para comprarlos pagás <b>${R(u * f.v)}</b></p><p>Si los vendés recibís <b>${R(u * f.c)}</b></p>` : 'Escribí cuántos dólares.'; $('cc').innerHTML = c > 0 ? `<p>Te alcanza para comprar <b>${usd(Math.floor(c / f.v * 100) / 100)}</b></p>` : 'Escribí cuántos colones.' }, async save() { } },
+  cal: { html() { const td = Core.today(); if (!calM) { calM = td.slice(0, 7); calD = td } const n = new Date(+calM.slice(0, 4), +calM.slice(5), 0).getDate(), gap = (new Date(calM + '-01T12:00:00').getDay() + 6) % 7, E = dayEv(calD), G = S.tx.filter(t => t.d === calD), out = sumT(G, ['gasto', 'sout']), inn = sumT(G, ['sin', 'ing', 'sal']);
+      return `<div class="calh"><button type="button" data-mon="-1" aria-label="Mes anterior">${ic('M15 5l-7 7 7 7')}</button><h2>${esc(fecha(calM + '-01', { month: 'long', year: 'numeric' }))}</h2><button type="button" data-mon="1" aria-label="Mes siguiente">${ic('M9 5l7 7-7 7')}</button></div><div class="calg">${['L', 'K', 'M', 'J', 'V', 'S', 'D'].map(x => `<span>${x}</span>`).join('')}${'<span></span>'.repeat(gap)}${Array.from({ length: n }, (_, i) => { const d = calM + '-' + String(i + 1).padStart(2, '0'), k = dayEv(d).length, t = S.tx.some(t => t.d === d); return `<button type="button" data-day="${d}" class="${d === calD ? 'on' : ''}${d === td ? ' td' : ''}"${d === calD ? ' aria-current="date"' : ''} aria-label="${esc(fecha(d, { day: 'numeric', month: 'long' }))}${k ? ', con pendientes' : ''}">${i + 1}<i class="${k ? 'k' : t ? 't' : ''}"></i></button>` }).join('')}</div><p class="s mut"><b>${esc(fecha(calD, { weekday: 'long', day: 'numeric', month: 'long' }))}</b>${out || inn ? '. ' + [inn && 'Entró ' + money(inn), out && 'salió ' + money(out)].filter(Boolean).join(', ') : ''}</p>${E.length ? `<div class="box" style="margin:0;background:var(--pan2)">${E.map(e => `<${e.f ? 'button type="button" data-f="' + e.f + '" data-a="' + esc(e.a) + '"' : 'div'} class="row"><span><b>${esc(e.n)}</b><small>${esc(e.s)}</small></span><span class="n">${e.x ? money(e.x) : ''}</span></${e.f ? 'button' : 'div'}>`).join('')}</div>` : '<p class="mut">No hay pagos ni recordatorios este día.</p>'}<button type="button" class="btn" data-f="cita">Agregar recordatorio</button>${end('')}` }, async save() { } },
+  cita: { html(a) { const c = S.citas.find(c => c.id === a); return `<h2>${c ? 'Editar recordatorio' : 'Nuevo recordatorio'}</h2>${inp('note', '¿Qué es?', c?.name || '', 'maxlength="60" placeholder="Ej. Cita en el banco"')}<div class="two">${inp('d', 'Fecha', c?.d || (calD > Core.today() ? calD : Core.today()), 'type="date"')}${inp('h', 'Hora (opcional)', c?.h || '', 'type="time"')}</div><p class="s mut">Aparece en Inicio desde 3 días antes.</p>${end('Guardar', c ? '<button type="button" class="btn alt" id="del">Borrar</button>' : '')}` },
+    async save(a) { const nm = V('note') || bad('Escribí qué es.'), d = V('d') || bad('Escogé la fecha.'), c = S.citas.find(c => c.id === a); await put(a || (dlg.id ||= 'q' + nid()), { k: 'cita', name: nm, d, h: V('h'), at: c?.at || Date.now() }); calM = d.slice(0, 7); calD = d; return 'Recordatorio guardado' },
+    async del(a) { const { id, ...x } = S.citas.find(c => c.id === a); await put(id, { ...x, del: true }); toast('Recordatorio borrado', () => put(id, x)) } },
+  tabla: { html(a) { const l = S.loans.find(l => l.id === a), st = Core.loan(l, S.tx, Core.today()), R = []; let bal = st.bal, d = st.due, k = st.covered + 1, ti = 0; let prev = Core.day(Core.today()), extra = st.int;
+      while (bal > 0.5 && R.length < 72) { const dd = Math.max(Core.day(d), prev), i = bal * l.rate / 36500 * (dd - prev) + extra; extra = 0; const pay = k >= l.n ? Math.ceil(bal + i - 1e-6) : Math.min(l.cuota, Math.ceil(bal + i - 1e-6)); if (pay <= i && k < l.n) { extra = i - pay } bal = Math.max(0, bal - Math.max(0, pay - i)); ti += Math.min(i, pay); R.push([k, d, pay, bal]); prev = dd; k++; d = Core.addMonths(l.d, k) }
+      return `<h2>Cuotas de ${esc(l.name)}</h2><p class="mut">Así queda si pagás cada cuota en su fecha. Te faltan ${money(Math.round(ti))} de interés.</p><div class="box" style="margin:0;background:var(--pan2)">${R.map(([k, d, p, b]) => `<div class="row"><span><b>Cuota ${k}</b><small>${esc(fecha(d))}</small></span><span style="text-align:right"><span class="n">${money(p)}</span><small>Quedan ${money(Math.round(b))}</small></span></div>`).join('')}</div>${end('Pagar')}` }, async save(a) { open('pay', a); return 'keep' } },
+  ask: { html: () => `<h2>Preguntale a JARE</h2>${inp('q', 'Escribí o dictá tu pregunta', '', 'maxlength="120" enterkeyhint="search" placeholder="Ej. ¿Cuánto gasté en comida este mes?"')}<div class="calc" id="ans" hidden></div><div class="end" id="talkw" hidden><button type="button" class="btn alt" id="talk">Escuchar</button></div><div class="chips">${['¿Cuánto tengo?', '¿Cuánto gasté hoy?', '¿En qué gasto más?', '¿Qué tengo que pagar?', '¿Cuánto debo?', '¿Cuánto puedo gastar?', '¿Cuánto me entró por SINPE?', '¿A cómo está el dólar?'].map(q => `<button type="button" data-q="${q}">${q}</button>`).join('')}</div>${end('Preguntar')}`,
+    async save() { const q = V('q'); if (!q) bad('Escribí tu pregunta.'); $('ans').textContent = answer(q); $('ans').hidden = false; $('talkw').hidden = !('speechSynthesis' in window); return 'keep' } }
+});
+// Responde solo con los datos guardados en este teléfono
+function answer(text) {
+  const q = ' ' + nz(text).replace(/[¿?¡!.,;:]+(?=\s|$)|[¿¡]/g, ' ').replace(/\s+/g, ' ') + ' ', has = r => r.test(q), td = Core.today(), dn = Core.day(td), B = Core.balances(S), mm = td.slice(0, 7);
+  const per = has(/ ayer /) ? [Core.str(dn - 1), Core.str(dn - 1), 'ayer'] : has(/ hoy /) ? [td, td, 'hoy'] : has(/semana/) ? [Core.str(dn - 6), td, 'en los últimos 7 días'] : has(/quincena/) ? [quin().from, quin().to, 'en esta quincena'] : has(/mes pasado|mes anterior/) ? (() => { const p = Core.addMonths(mm + '-01', -1).slice(0, 7); return [p + '-01', p + '-31', 'el mes pasado'] })() : has(/ ano /) ? [td.slice(0, 4) + '-01-01', td, 'este año'] : has(/en total|siempre/) ? ['0', '9', 'en total'] : [mm + '-01', mm + '-31', 'este mes'];
+  const In = S.tx.filter(t => t.d >= per[0] && t.d <= per[1]), L = S.loans.map(l => ({ l, st: Core.loan(l, S.tx, td) })).filter(o => o.st.owed), acc = S.accs.find(a => q.includes(' ' + nz(a.name) + ' ') || (S.cfg.mail?.banks?.[a.id] === 'bcr' && has(/ bcr | costa rica /)) || (S.cfg.mail?.banks?.[a.id] === 'bn' && has(/ bn | nacional /)));
+  if (has(/dolar|\$/)) { const f = S.cfg.rep?.fx, n = Core.num((q.match(/\d[\d.,]*/) || [''])[0]); if (!f) return 'Todavía no has anotado el tipo de cambio.'; return (n > 0 ? 'Comprar ' + usd(n) + ' te cuesta ' + money(Math.round(n * f.v)) + '. Si los vendés recibís ' + money(Math.round(n * f.c)) + '.\n' : '') + 'Compra ' + money(f.c) + ', venta ' + money(f.v) + ', anotado el ' + fecha(f.d, { day: 'numeric', month: 'long' }) + '.' }
+  if (has(/puedo gastar|libre|alcanza|sobra/)) { const open = billList().filter(o => !o.paid && !o.later && billOpen(o.b)).reduce((x, o) => x + o.b.amt, 0), cu = L.filter(o => o.st.due <= mm + '-31').reduce((x, o) => x + o.st.next, 0), fr = S.accs.reduce((x, a) => x + B[a.id], 0) - open - cu; return fr > 0 ? 'Podés gastar ' + money(fr) + ' de aquí a fin de mes. Ya resté ' + money(open + cu) + ' de pagos y cuotas.' : 'Este mes no te queda libre. Te faltan ' + money(-fr) + ' para cubrir los pagos y cuotas.' }
+  if (has(/ debo |deuda|prestamo|cuota/)) return L.length ? 'Le debés ' + money(L.reduce((x, o) => x + o.st.owed, 0)) + ' a tu banco.\n' + L.map(o => o.l.name + ': ' + money(o.st.owed) + ', próxima cuota ' + money(o.st.next) + ' el ' + fecha(o.st.due, { day: 'numeric', month: 'long' })).join('\n') : 'No le debés nada a tu banco.';
+  if (has(/ pagar | pagos? |vence/) && !has(/ pague |cuanto gast/)) { const P = quinPays(); return P.length ? 'En esta quincena te falta pagar ' + money(P.reduce((x, p) => x + p.x, 0)) + '.\n' + P.map(p => p.n + ': ' + money(p.x) + ', ' + fecha(p.d, { day: 'numeric', month: 'long' })).join('\n') : 'No te quedan pagos en esta quincena.' }
+  if (has(/ citas? |recordatorio|calendario/)) { const C = S.citas.filter(c => c.d >= td).sort((a, b) => a.d < b.d ? -1 : 1).slice(0, 5); return C.length ? C.map(c => c.name + ': ' + fecha(c.d, { weekday: 'long', day: 'numeric', month: 'long' }) + (c.h ? ', ' + c.h : '')).join('\n') : 'No tenés recordatorios pendientes.' }
+  const spend = has(/gast|compr|pague|salio|salieron|mande|envi/), cat = CATS.find(c => q.includes(' ' + nz(c) + ' '));
+  const stop = new Set('cuanto cuanta cuantos cuantas gaste gasto gastado gastos he en el la los las de del un una por que me te mi mis a al con y hoy ayer semana mes pasado pasada anterior este esta esa ese ano quincena sinpe sinpes recibi recibido entro entraron entrado mande mandado envie enviado pague pagado compre compras compra salio salieron total mas cual cuales fue fueron es hay para plata dinero tengo saldo cuenta ultimo ultimos ultima dia dias siempre salario ingresos ingreso gane se han le lo hice cuando mandaron mando enviaron envio pasaron paso'.split(' ')), kw = q.trim().split(' ').filter(w => w.length > 2 && !stop.has(w) && !(cat && nz(cat) === w) && !(acc && (nz(acc.name).split(' ').includes(w) || ['bcr', 'nacional', 'banco', 'costa', 'rica'].includes(w))));
+  const pick = K => In.filter(t => K.includes(t.type) && (!cat || (t.cat || 'Otros') === cat) && (!acc || t.acc === acc.id) && kw.every(w => nz(t.note).includes(w))), tot = (K, verb) => { const R = pick(K); if (!R.length) return 'No encontré nada ' + (kw.length ? 'con “' + kw.join(' ') + '” ' : '') + per[2] + '.'; return verb + ' ' + money(sumT(R, K)) + (cat ? ' en ' + cat.toLowerCase() : '') + (kw.length ? ' con “' + kw.join(' ') + '”' : '') + (acc ? ', en ' + acc.name : '') + ' ' + per[2] + ', en ' + (R.length === 1 ? 'un movimiento.' : R.length + ' movimientos.') };
+  if (has(/ mas /) && has(/gast|compr/)) { const C = {}; for (const t of In) if (t.type === 'gasto') C[t.cat || 'Otros'] = (C[t.cat || 'Otros'] || 0) + t.amt; const R = Object.entries(C).sort((a, b) => b[1] - a[1]).slice(0, 3), top = In.filter(t => t.type === 'gasto').sort((a, b) => b.amt - a.amt)[0]; return R.length ? 'Donde más gastaste ' + per[2] + ':\n' + R.map(([c, n]) => c + ': ' + money(n)).join('\n') + '\nTu compra más grande: ' + money(top.amt) + (top.note ? ' en ' + top.note : '') + '.' : 'No tenés compras ' + per[2] + '.' }
+  if (has(/ me (mand|envi|pas[ao])/)) return tot(['sin'], 'Te mandaron');
+  if (has(/sinpe/)) return spend && !has(/ me (mand|envi)/) ? tot(['sout'], 'Mandaste') : tot(['sin'], 'Te entraron');
+  if (has(/salario|sueldo|colilla/)) { const t = S.tx.filter(t => t.type === 'sal').sort((a, b) => a.d < b.d ? 1 : -1)[0]; return t ? 'Tu último salario fue de ' + money(t.amt) + ', el ' + fecha(t.d, { day: 'numeric', month: 'long' }) + '.' : 'Todavía no hay salarios registrados.' }
+  if (spend) return tot(has(/ mande | envi/) ? ['sout'] : cat || has(/compr/) ? ['gasto'] : ['gasto', 'sout'], has(/ mande | envi/) ? 'Mandaste' : 'Gastaste');
+  if (has(/ entr|recibi|ingres| gane /)) return tot(['sin', 'ing', 'sal'], 'Te entraron');
+  if (has(/congel|ahorr/) && !acc) { const v = S.vaults; return v.length ? 'Tenés ' + money(v.reduce((x, y) => x + B[y.id], 0)) + ' congelados.\n' + v.map(y => y.name + ': ' + money(B[y.id])).join('\n') : 'No tenés cuentas congeladas.' }
+  if (has(/tengo|saldo|queda|plata|dinero/) || acc) { if (acc) return 'En ' + acc.name + ' tenés ' + money(B[acc.id]) + ' disponibles.'; const ice = S.vaults.reduce((x, y) => x + B[y.id], 0); return 'Tenés ' + money(S.accs.reduce((x, a) => x + B[a.id], 0) + ice) + ' en total.\n' + S.accs.map(a => a.name + ': ' + money(B[a.id])).join('\n') + (ice ? '\nCongelado: ' + money(ice) : '') }
+  if (kw.length) { const R = S.tx.filter(t => kw.every(w => nz(t.note).includes(w))).sort((a, b) => a.d < b.d ? 1 : -1); if (R.length) return 'Encontré ' + (R.length === 1 ? 'un movimiento' : R.length + ' movimientos') + ' con “' + kw.join(' ') + '”.\n' + R.slice(0, 5).map(t => fecha(t.d) + ': ' + T[t.type] + ' de ' + money(t.amt)).join('\n') }
+  return 'No entendí esa pregunta. Podés preguntarme cuánto tenés, en qué gastaste, qué tenés que pagar, cuánto debés o a cómo está el dólar.';
+}
+// Es un registro propio: la imagen lo dice claro para que nadie la confunda con un comprobante del banco
+async function shareTx(id) {
+  const t = allTx().find(t => t.id === id); if (!t) return;
+  try { const img = await pic({ title: 'Registro personal', sub: T[t.type] + ', ' + fecha(t.d, { day: 'numeric', month: 'long', year: 'numeric' }), big: money(Math.abs(t.amt)), rows: [{ d: t.d, n: t.note || T[t.type], sub: name(t.acc) + (t.cat ? ', ' + t.cat : ''), amt: '' }], foot: 'Apunte propio. No es un comprobante bancario.' }); await mailMe('Registro personal', [T[t.type] + ' de ' + money(t.amt)], img, 'Registro.jpg'); if ($('err')) $('err').textContent = '' }
+  catch (e) { if ($('err')) $('err').textContent = e?.say || 'No se pudo compartir.' }
+}
+const bkpAt = () => { try { return +localStorage.banco_bkp || Math.min(...S.tx.map(t => t.at)) } catch { return Date.now() } };
 const defAcc = k => { const b = S.cfg.mail?.banks || {}, by = x => Object.keys(b).find(i => b[i] === x); return (k === 'sin' && by('bn')) || ((k === 'sal' || k === 'tras') && by('bcr')) || null };
 const dayOf = ms => { const d = new Date(ms); return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-') };
 /* Reporte cada 2 horas, de 7 a. m. a 10 p. m. */
@@ -380,7 +478,7 @@ async function act(fn) {
 }
 $('form').addEventListener('submit', e => { e.preventDefault(); if (dlg) act(a => F[dlg.f].save(a)) });
 $('form').addEventListener('input', e => F[dlg.f].live?.(e));
-$('dlg').addEventListener('close', () => { dlg = null; $('form').innerHTML = ''; setTimeout(() => { if (dlg || !openGate) return; if (backQ) { backQ = false; open('quin') } else nag() }) });
+$('dlg').addEventListener('close', () => { dlg = null; $('form').innerHTML = ''; setTimeout(() => { if (dlg || !openGate) return; if (backQ) { backQ = false; open('quin') } else { goOn(); nag() } }) });
 $('dlg').addEventListener('click', e => { if (e.target === $('dlg') && !(dlg?.f === 'reporte' && must())) close() });
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
@@ -389,17 +487,25 @@ document.addEventListener('click', e => {
   else if (d.n) open('tx', d.n, { acc: one, to: S.accs.find(x => x.id !== one)?.id });
   else if (b.id === 'back') { tab = 'inicio'; render(); scrollTo(0, 0) }
   else if (b.id === 'amail') open('estado');
-  else if (d.f) col ? open(d.f, d.a) : 0;
-  else if ('x' in d) { if (dlg?.f === 'reporte' && must()) lockNow(); else close() }
+  else if (d.f) { if (d.f === 'cal') calM = ''; if (col) open(d.f, d.a) }
+  else if ('x' in d) { if (dlg?.f === 'reporte' && must()) lockNow(true); else close() }
   else if (d.v) $('f-amt').value = d.v;
   else if (b.id === 'del') act(F[dlg.f].del);
   else if (b.id === 'cfg') open('cfg');
   else if (d.see) { const i = $(d.see), s = i.type === 'password'; i.type = s ? 'text' : 'password'; b.textContent = s ? 'Ocultar' : 'Mostrar' }
   else if (d.fav) { const t = S.tx.find(t => t.id === d.fav); if (t) { $('f-note').value = t.note; $('f-acc').value = t.acc; if (t.cat) $('f-cat').value = t.cat; if (!$('f-amt').value) $('f-amt').value = t.amt } }
+  else if (d.con) $('f-note').value = S.cons.find(c => c.id === d.con)?.name || '';
+  else if (d.day) { calD = d.day; redraw() }
+  else if (d.mon) { calM = Core.addMonths(calM + '-01', +d.mon).slice(0, 7); calD = calM === Core.today().slice(0, 7) ? Core.today() : calM + '-01'; redraw() }
+  else if (d.q) { $('f-q').value = d.q; F.ask.save() }
+  else if (d.tel) navigator.clipboard.writeText(d.tel).then(() => b.textContent = 'Copiado', () => $('err').textContent = 'No se pudo copiar.');
+  else if (d.go) { const [f, a, n] = d.go.split('|'); open(f, a, n ? { note: S.cons.find(c => c.id === n)?.name } : {}) }
+  else if (b.id === 'talk') { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance($('ans').textContent.replace(/₡([\d\u202f]+)/g, (_, n) => n.replace(/\u202f/g, '') + ' colones')); u.lang = 'es-CR'; speechSynthesis.speak(u) }
+  else if (d.share) shareTx(d.share);
   else if (b.id === 'addpay') { open('bill'); backQ = true }
-  else if (b.id === 'lock') lockNow();
+  else if (b.id === 'lock') lockNow(true);
   else if (b.id === 'faceb') { if (faceGet()) { delete localStorage[FK]; b.textContent = 'Activar Face ID' } else faceOn().then(() => { b.textContent = 'Quitar Face ID'; $('err').textContent = '' }, x => $('err').textContent = faceErr(x)) }
-  else if (b.id === 'bkp') { const docs = structuredClone(raw); if (docs.cfg) delete docs.cfg.lock; dl.save({ filename: 'Copia JARE ' + Core.today() + '.json', data: JSON.stringify({ app: 'JARE', v: 1, d: Core.today(), docs }) }).then(() => { $('err').textContent = '' }, () => { $('err').textContent = 'No se descargó la copia.' }) }
+  else if (b.id === 'bkp') { const docs = structuredClone(raw); if (docs.cfg) delete docs.cfg.lock; dl.save({ filename: 'Copia JARE ' + Core.today() + '.json', data: JSON.stringify({ app: 'JARE', v: 1, d: Core.today(), docs }) }).then(() => { try { localStorage.banco_bkp = Date.now() } catch { } $('err').textContent = 'Copia lista. Guardala fuera del teléfono.'; if (tab === 'inicio') render() }, () => { $('err').textContent = 'No se descargó la copia.' }) }
   else if (b.id === 'gcopy') { const u = $('g-user').value.trim(), p = $('g-pass').value; if (!u || !p) $('gerr').textContent = 'Escribí primero el usuario y la contraseña.'; else navigator.clipboard.writeText(u + '\n' + p).then(() => b.textContent = 'Copiado, guardalo ahora', () => $('gerr').textContent = 'No se pudo copiar. Tocá Mostrar y copiala a mano.') }
   else if (b.id === 'eye') { const h = document.body.classList.toggle('hide'); b.setAttribute('aria-pressed', h); try { localStorage.banco_hide = h ? '1' : '' } catch { } }
   else if (b.id === 'mailnow') readMail(true);
@@ -417,7 +523,7 @@ $('csv').onclick = async () => {
 async function pic({ title, sub, big, rows: L, foot }) {
   const F = '"Hanken Grotesk", system-ui, sans-serif', W = 1080, H = 700 + L.length * 132 + 190, c = document.createElement('canvas'), g = c.getContext('2d');
   try { await Promise.all([300, 500, 600].map(w => document.fonts.load(w + ' 40px "Hanken Grotesk"'))) } catch { }
-  c.width = W; c.height = H; g.fillStyle = '#0a0b0c'; g.fillRect(0, 0, W, H);
+  c.width = W; c.height = H; g.fillStyle = '#07122b'; g.fillRect(0, 0, W, H);
   const T = (s, x, y, w, z, col, al = 'left', max) => { g.font = w + ' ' + z + 'px ' + F; g.fillStyle = col; g.textAlign = al; while (max && g.measureText(s).width > max && z > 22) g.font = w + ' ' + --z + 'px ' + F; if (max && g.measureText(s).width > max) { while (g.measureText(s + '…').width > max) s = s.slice(0, -1); s += '…' } g.fillText(s, x, y) };
   const poly = (P, f) => { g.fillStyle = f; g.beginPath(); P.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fill() };
   // Tarjeta de hielo con el total
@@ -425,9 +531,9 @@ async function pic({ title, sub, big, rows: L, foot }) {
   poly([[60, 60], [470, 60], [300, 330], [60, 240]], '#e6f6fa'); poly([[470, 60], [830, 60], [660, 280], [300, 330]], '#c9eaf2'); poly([[830, 60], [1020, 60], [1020, 420], [660, 280]], '#b9e1ec'); poly([[300, 330], [660, 280], [760, 620], [180, 620]], '#9bd0df'); poly([[660, 280], [1020, 420], [1020, 620], [760, 620]], '#82bfd0'); g.restore();
   const logo = document.querySelector('header .logo'); try { await logo.decode(); g.save(); g.beginPath(); g.roundRect(108, 108, 96, 96, 26); g.clip(); g.drawImage(logo, 108, 108, 96, 96); g.restore() } catch { }
   T(S.cfg.name, 228, 171, 600, 44, '#0d2229', 'left', 720); T(title, 108, 348, 600, 58, '#0d2229', 'left', 860); T(sub, 108, 402, 500, 36, '#0d2229', 'left', 860); T(big, 108, 552, 300, 132, '#0d2229', 'left', 860);
-  L.forEach((p, i) => { const y = 668 + i * 132, late = !!p.warn, line = p.warn || p.sub; g.fillStyle = '#17191b'; g.beginPath(); g.roundRect(60, y, 960, 116, 30); g.fill(); g.fillStyle = late ? '#eab09b' : '#f4f4f6'; g.beginPath(); g.roundRect(76, y + 14, 96, 88, 22); g.fill();
-    T(String(+p.d.slice(8)), 124, y + 60, 600, 44, '#0a0b0c', 'center'); T(fecha(p.d, { month: 'short' }).replace('.', ''), 124, y + 90, 500, 25, '#0a0b0c', 'center'); T(p.amt, 988, p.right ? y + 56 : y + 72, 500, p.right ? 40 : 44, p.col || '#f4f4f6', 'right'); const w = g.measureText(p.amt).width; if (p.right) T(p.right, 988, y + 92, 500, 25, '#a3a6ad', 'right'); T(p.n, 200, line ? y + 56 : y + 72, 500, 40, '#f4f4f6', 'left', 760 - w); if (line) T(line, 200, y + 92, 500, 27, late ? '#eab09b' : '#a3a6ad', 'left', 500) });
-  T(foot, W / 2, H - 82, 500, 34, '#a3a6ad', 'center', 940); return c.toDataURL('image/jpeg', L.length > 12 ? .8 : .9);
+  L.forEach((p, i) => { const y = 668 + i * 132, late = !!p.warn, line = p.warn || p.sub; g.fillStyle = '#12234a'; g.beginPath(); g.roundRect(60, y, 960, 116, 30); g.fill(); g.fillStyle = late ? '#eab09b' : '#f4f4f6'; g.beginPath(); g.roundRect(76, y + 14, 96, 88, 22); g.fill();
+    T(String(+p.d.slice(8)), 124, y + 60, 600, 44, '#07122b', 'center'); T(fecha(p.d, { month: 'short' }).replace('.', ''), 124, y + 90, 500, 25, '#07122b', 'center'); T(p.amt, 988, p.right ? y + 56 : y + 72, 500, p.right ? 40 : 44, p.col || '#f4f4f6', 'right'); const w = g.measureText(p.amt).width; if (p.right) T(p.right, 988, y + 92, 500, 25, '#a9b6d3', 'right'); T(p.n, 200, line ? y + 56 : y + 72, 500, 40, '#f4f4f6', 'left', 760 - w); if (line) T(line, 200, y + 92, 500, 27, late ? '#eab09b' : '#a9b6d3', 'left', 500) });
+  T(foot, W / 2, H - 82, 500, 34, '#a9b6d3', 'center', 940); return c.toDataURL('image/jpeg', L.length > 12 ? .8 : .9);
 }
 const quinPic = L => pic({ title: 'Pagos de la quincena', sub: quinTxt(quin()), big: money(L.reduce((x, p) => x + p.x, 0)), rows: L.map(p => ({ d: p.d, n: p.n, amt: money(p.x), warn: p.d < Core.today() ? 'Atrasado' : '' })), foot: 'Cuando pagués cada uno, marcalo en ' + S.cfg.name + '.' });
 // Solo a la dirección del dueño, guardada en sus ajustes
@@ -511,7 +617,8 @@ const guess0 = n => /super|súper|mini|abasteced|pulper|walmart|pali|maxi|autome
 try { if (localStorage.banco_hide) { document.body.classList.add('hide'); $('eye').setAttribute('aria-pressed', 'true') } } catch { }
 const nag = () => { if (!S.ready || !col || !openGate) return; if (must()) { if (dlg?.f !== 'reporte') open('reporte'); return } if (dlg || backQ || S.cfg.quin?.k === quin().k) return; let seen; try { seen = localStorage.banco_quin } catch { } seen ||= askedQ; if (seen === Core.today()) return; askedQ = Core.today(); try { localStorage.banco_quin = askedQ } catch { } open('quin') };
 let askedQ = '', backQ = false;
-setInterval(() => { if (S.ready && S.cfg && tab === 'inicio' && !document.hidden) render(); if (!dlg) nag() }, 6e4);
+for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => lastTouch = Date.now(), { passive: true });
+setInterval(() => { if (openGate && Date.now() - lastTouch > 3e5) { lockNow(true); return } if (S.ready && S.cfg && tab === 'inicio' && !document.hidden) render(); if (!dlg) nag() }, 6e4);
 let charging = false;
 async function charge() {
   if (charging || !S.cfg) return; charging = true;
@@ -521,12 +628,14 @@ async function charge() {
 let raw = {};
 function take(snap) {
   raw = Object.fromEntries(snap.docs.map(d => [d.id, d.data()]));
-  const n = { cfg: null, vaults: [], loans: [], bills: [], tx: [], months: new Set(), known: new Set() };
+  const n = { cfg: null, vaults: [], loans: [], bills: [], cons: [], citas: [], tx: [], months: new Set(), known: new Set() };
   for (const d of snap.docs) { const x = d.data();
     if (x.k === 'cfg') n.cfg = x;
     else if (x.k === 'vault') n.vaults.push({ ...x, id: d.id });
     else if (x.k === 'loan') { if (!x.del) n.loans.push({ ...x, id: d.id }) }
     else if (x.k === 'bill') { if (!x.del) n.bills.push({ ...x, id: d.id }) }
+    else if (x.k === 'con') { if (!x.del) n.cons.push({ ...x, id: d.id }) }
+    else if (x.k === 'cita') { if (!x.del) n.citas.push({ ...x, id: d.id }) }
     else if (x.k === 'mes') { n.months.add(d.id); for (const id in x.tx) { n.known.add(id); if (!x.tx[id].del) n.tx.push({ ...x.tx[id], id, m: d.id }) } }
   }
   n.vaults.sort((a, b) => a.at - b.at); Object.assign(S, n, { accs: n.cfg?.accs || [] });
