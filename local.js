@@ -1,5 +1,5 @@
 // Guarda todo en este teléfono, sin servidor
-window.JARE_V = 144; window.JARE_T = '14.4';
+window.JARE_V = 145; window.JARE_T = '14.5';
 {
 const KEY = 'jare:', subs = [], merge = (a, b) => { for (const k in b) a[k] = b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object' ? merge(a[k], b[k]) : b[k]; return a };
 const read = id => { const s = localStorage.getItem(KEY + id); return s ? JSON.parse(s) : undefined };
@@ -23,7 +23,8 @@ const api = { db: { collection: () => ({ doc, onSnapshot: f => { subs.push(f); s
 window.claude = { use: async n => { await listo; return api[n] ?? null } };
 window.JARE_LOCAL = {
   todo, mirror, vuelve: async d => { await mirror(); await tr('readwrite', o => { o.put({ at: Date.now(), d: todo() }, 'antes') }).catch(() => { }); vuelve(d); await mirror() },
-  dias: async () => { const K = (await tr('readonly', o => o.getAllKeys())).filter(k => k !== 'ult'); return Promise.all(K.map(async k => { const x = await tr('readonly', o => o.get(k)); return { k, at: x.at, n: Object.keys(x.d).length } })) }, dia: async k => (await tr('readonly', o => o.get(k)))?.d,
+  foto: { put: (id, u) => tr('readwrite', o => o.put(u, 'foto:' + id)).then(() => navigator.storage?.persist?.()), get: id => tr('readonly', o => o.get('foto:' + id)), del: id => tr('readwrite', o => { o.delete('foto:' + id) }), todas: async () => { const K = (await tr('readonly', o => o.getAllKeys())).filter(k => k.startsWith('foto:')), R = {}; for (const k of K) R[k.slice(5)] = await tr('readonly', o => o.get(k)); return R } },
+  dias: async () => { const K = (await tr('readonly', o => o.getAllKeys())).filter(k => k === 'antes' || /^d-/.test(k)); return Promise.all(K.map(async k => { const x = await tr('readonly', o => o.get(k)); return { k, at: x.at, n: Object.keys(x.d).length } })) }, dia: async k => (await tr('readonly', o => o.get(k)))?.d,
   wipe: async () => { wiping = true; clearTimeout(mt); await tr('readwrite', o => { o.clear() }).catch(() => { }) },
   share: (title, lines, img, name, extra) => give([file(img.split(',')[1], name, 'image/jpeg'), ...extra.map(x => file(x.content, x.filename, x.mimeType))], title) };
 addEventListener('storage', tell); navigator.storage?.persist?.();

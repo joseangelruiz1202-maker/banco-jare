@@ -94,6 +94,20 @@ const Core = {
     const venc = F.filter(x => x <= asOf).length, atr = owed ? F.slice(cov).filter(x => x < asOf).length : 0, exig = owed && due(venc) - pc > .01 ? Math.min(owed, venc === p.n ? owed : Math.ceil(due(venc) - pc + mo - .01)) : 0, prox = owed ? F[Math.min(cov, p.n - 1)] : null, monto = owed ? (cov >= p.n - 1 ? owed : Math.min(owed, Math.ceil(due(cov + 1) - pc + mo - .01))) : 0, cm = owed ? capM(hoy + 1) : 0;
     return { owed, bal: c2(bal), int: c2(i), mor: c2(mo), paid: c2(paid), ip: c2(ip), mp: c2(mp), cov, atr, exig, prox, monto, dia: c2(bal * p.r + cm * m), dias: atr ? hoy - FD[cov] : 0, L, F };
   },
+  // Días de atraso con que pagó cada cuota: 0 = a tiempo. open = todavía la debe
+  prDemoras(p, abonos, asOf) {
+    const e = Core.prEstado(p, abonos, asOf), D = []; let c = 0; const H = e.L.map(l => ({ d: l.d, c: c += l.amt - l.mor, fin: !l.queda }));
+    for (let k = 0; k < p.n; k++) { const due = k === p.n - 1 ? p.tot : p.cuota * (k + 1), h = H.find(h => h.c >= due - .01 || h.fin), v = Core.day(e.F[k]); if (h) { const x = Math.max(0, Core.day(h.d) - v); if (x > 1) h.tarde = true; if (x || !h.tarde) D.push({ x, open: false }) } else if (e.F[k] < asOf) D.push({ x: Core.day(asOf) - v, open: true }) }
+    return D;
+  },
+  // Calificación con el historial propio: P = [{p, abonos}]. lim0 = límite para quien no tiene historial
+  califica(P, asOf, lim0) {
+    const D = P.flatMap(q => Core.prDemoras(q.p, q.abonos, asOf)), n = D.length, at = Math.max(0, ...D.filter(d => d.open).map(d => d.x)), peor = Math.max(0, ...D.map(d => d.x)), bien = D.filter(d => d.x <= 1).length, prom = n ? Math.round(D.reduce((a, d) => a + d.x, 0) / n) : 0;
+    const val = x => x <= 1 ? 1 : x <= 7 ? .7 : x <= 15 ? .4 : x <= 30 ? .15 : 0, pts = n ? Math.round(100 * D.reduce((a, d) => a + val(d.x), 0) / n) : 0, E = P.map(q => ({ p: q.p, e: Core.prEstado(q.p, q.abonos, asOf) })), top = Math.max(0, ...E.filter(x => !x.e.owed).map(x => x.p.amt)), debe = E.reduce((a, x) => a + x.e.owed, 0);
+    let k = at > 1 ? 'm' : n < 2 && !at ? 'n' : pts < 45 ? 'r' : pts < 70 ? 'c' : pts >= 90 && top ? 'e' : 'b';
+    const lim = k === 'r' || k === 'm' || at ? 0 : k === 'n' ? lim0 : k === 'c' ? Math.min(lim0, top ? top / 2 : lim0) : Math.max(lim0, top * (k === 'e' ? 1.5 : 1.2));
+    return { k, n, pts, at, peor, bien, prom, top, debe, lim: Math.floor(lim / 1000) * 1000, disp: Math.max(0, Math.floor((lim - debe) / 1000) * 1000) };
+  },
   // Cobros automáticos pendientes hasta hoy
   autopay(s, today, known) {
     const out = [], w = { ...s, tx: [...s.tx] };
