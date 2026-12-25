@@ -1,5 +1,5 @@
 // Guarda todo en este teléfono, sin servidor
-window.JARE_V = 148; window.JARE_T = '14.7';
+window.JARE_V = 149; window.JARE_T = '14.8';
 {
 const KEY = 'jare:', subs = [], merge = (a, b) => { for (const k in b) a[k] = b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object' ? merge(a[k], b[k]) : b[k]; return a };
 const read = id => { const s = localStorage.getItem(KEY + id); return s ? JSON.parse(s) : undefined };
@@ -22,6 +22,7 @@ async function give(files, title) { if (navigator.canShare?.({ files })) try { a
 const api = { db: { collection: () => ({ doc, onSnapshot: f => { subs.push(f); setTimeout(() => f(snap())) } }) }, user: { id: async () => 'yo' }, downloads: { save: x => give([new File([x.data], x.filename, { type: /json$/.test(x.filename) ? 'application/json' : 'text/csv' })], x.filename) } };
 window.claude = { use: async n => { await listo; return api[n] ?? null } };
 window.JARE_LOCAL = {
+  file: (u8, name, type) => give([new File([u8], name, { type })], name),
   todo, mirror, vuelve: async d => { await mirror(); await tr('readwrite', o => { o.put({ at: Date.now(), d: todo() }, 'antes') }).catch(() => { }); vuelve(d); await mirror() },
   foto: { put: (id, u) => tr('readwrite', o => o.put(u, 'foto:' + id)).then(() => navigator.storage?.persist?.()), get: id => tr('readonly', o => o.get('foto:' + id)), del: id => tr('readwrite', o => { o.delete('foto:' + id) }), todas: async () => { const K = (await tr('readonly', o => o.getAllKeys())).filter(k => k.startsWith('foto:')), R = {}; for (const k of K) R[k.slice(5)] = await tr('readonly', o => o.get(k)); return R } },
   dias: async () => { const K = (await tr('readonly', o => o.getAllKeys())).filter(k => k === 'antes' || /^d-/.test(k)); return Promise.all(K.map(async k => { const x = await tr('readonly', o => o.get(k)); return { k, at: x.at, n: Object.keys(x.d).length } })) }, dia: async k => (await tr('readonly', o => o.get(k)))?.d,
