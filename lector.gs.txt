@@ -1,8 +1,8 @@
-// Banco JARE: lee solo los avisos de tus bancos en tu Gmail. No manda, no borra ni cambia correos.
+// PVCJ: lee solo los avisos de tus bancos en tu Gmail. No manda, no borra ni cambia correos.
 var CLAVE = '@CLAVE@';
 var DE = @DE@;
 function salida(x) { return ContentService.createTextOutput(JSON.stringify(x)).setMimeType(ContentService.MimeType.JSON); }
-function doGet() { return ContentService.createTextOutput('El lector de Banco JARE funciona.'); }
+function doGet() { return ContentService.createTextOutput('El lector de PVCJ funciona.'); }
 function limpio(h) {
   return h.replace(/<(style|script|head|title)[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;|&#160;/gi, ' ').replace(/\s+/g, ' ').trim().slice(0, 6000);
