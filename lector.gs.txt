@@ -1,4 +1,4 @@
-// PVCJ: lee solo los avisos de tus bancos en tu Gmail. No manda, no borra ni cambia correos.
+// PVCJ: lee solo los avisos de tus bancos en tu Gmail. Solo te manda a vos mismo tu reporte semanal. No borra ni cambia correos.
 var CLAVE = '@CLAVE@';
 var DE = @DE@;
 function salida(x) { return ContentService.createTextOutput(JSON.stringify(x)).setMimeType(ContentService.MimeType.JSON); }
@@ -11,6 +11,7 @@ function doPost(e) {
   try {
     var p = JSON.parse(e.postData.contents);
     if (p.k !== CLAVE) return salida({ error: 'clave' });
+    if (p.op) return salida(copia(p));
     var desde = Math.max(Number(p.desde) || 0, Date.now() - 62 * 864e5), o = Math.max(0, Number(p.o) || 0), L = [];
     var hilos = GmailApp.search('{' + DE.map(function (d) { return 'from:' + d; }).join(' ') + '} after:' + Math.floor(desde / 1000), o, 20);
     hilos.forEach(function (h) {
@@ -22,4 +23,23 @@ function doPost(e) {
     });
     return salida({ L: L, sigue: hilos.length === 20 ? o + 20 : null });
   } catch (x) { return salida({ error: String(x).slice(0, 200) }); }
+}
+// Copia de seguridad: queda guardada en este mismo proyecto de tu cuenta. Siempre se conserva también la anterior.
+function copia(p) {
+  var P = PropertiesService.getScriptProperties(), c = LockService.getScriptLock(); c.waitLock(20000);
+  try {
+    var s = P.getProperty('s'), i = s ? JSON.parse(P.getProperty(s + 'i')) : null;
+    if (p.op === 'info') return { ok: 2, i: i };
+    if (p.op === 'traer') { if (p.antes) { s = s === 'a' ? 'b' : 'a'; i = JSON.parse(P.getProperty(s + 'i') || 'null') } if (!i) return { ok: 2, i: null }; var d = ''; for (var k = 0; k < i.t; k++) d += P.getProperty(s + k); return { ok: 2, i: i, d: d } }
+    if (p.op === 'guardar') {
+      if (!p.d || p.d.length > 230000) return { error: 'grande' };
+      var n = s === 'a' ? 'b' : 'a', T = p.d.match(/[\s\S]{1,8000}/g), o = {}; T.forEach(function (x, k) { o[n + k] = x }); o[n + 'i'] = JSON.stringify({ t: T.length, n: p.n, at: p.at });
+      P.getKeys().forEach(function (k) { if (k !== 's' && k.charAt(0) === n) P.deleteProperty(k) }); P.setProperties(o); P.setProperty('s', n); return { ok: 2 };
+    }
+    if (p.op === 'correo') {   // solo a tu misma cuenta
+      var yo = Session.getEffectiveUser().getEmail(), B = function (x, t, n) { return Utilities.newBlob(Utilities.base64Decode(x), t, n) };
+      GmailApp.sendEmail(yo, String(p.a).slice(0, 120), 'Tu reporte semanal va adjunto.', { htmlBody: '<img src="cid:r" width="480" style="max-width:100%">', inlineImages: { r: B(p.img, 'image/jpeg', 'Reporte.jpg') }, attachments: [B(p.csv, 'text/csv', 'Movimientos.csv'), B(p.copia, 'application/json', 'Copia PVCJ.json')] }); return { ok: 2 };
+    }
+    return { error: 'op' };
+  } finally { c.releaseLock() }
 }
