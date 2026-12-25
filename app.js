@@ -1,0 +1,534 @@
+{
+const LOCAL = !!window.JARE_LOCAL;
+const $ = i => document.getElementById(i), hot = window.claude?.hot;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const money = n => (n < 0 ? '−' : '') + '₡' + Math.abs(n).toLocaleString('es-CR', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2, useGrouping: 'always' }).replace(/[\s\u00a0\u202f]/g, '\u202f');
+const fecha = (d, o = { day: 'numeric', month: 'short', year: 'numeric' }) => new Date(d + 'T12:00:00').toLocaleDateString('es-CR', o);
+const T = { gasto: 'Compra', sin: 'SINPE recibido', sout: 'SINPE enviado', ing: 'Otro ingreso', sal: 'Salario', tras: 'Entre mis cuentas', cong: 'Congelado', desc: 'Descongelado', pago: 'Pago de préstamo', ajuste: 'Ajuste de saldo', loan: 'Préstamo' };
+const CATS = ['Comida', 'Súper', 'Transporte', 'Casa', 'Servicios', 'Salud', 'Ropa', 'Ocio', 'Deudas', 'Otros'];
+const S = { ready: false, cfg: null, accs: [], vaults: [], loans: [], bills: [], tx: [], months: new Set(), known: new Set() };
+let col = null, dl = null, tab = 'inicio', dlg = null, queue = Promise.resolve(), tt;
+const nid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const name = id => (S.accs.find(a => a.id === id) || S.vaults.find(v => v.id === id))?.name || 'Cuenta';
+const phys = (a, B) => S.vaults.reduce((x, v) => v.acc === a ? x + B[v.id] : x, B[a]);
+
+/* ---------- Guardar ---------- */
+const slow = p => new Promise((ok, no) => { const t = setTimeout(() => no({ code: 'timeout' }), 20000); p.then(v => { clearTimeout(t); ok(v) }, e => { clearTimeout(t); no(e) }) });
+const run = f => { const p = queue.then(() => slow(f())); queue = p.catch(() => {}); return p };
+const put = (id, data) => run(() => col.doc(id).set(data));
+// Los movimientos van juntos por mes; el mes donde se guardó queda en t.m
+const putTx = t => run(async () => {
+  const { id, m = 'm-' + Core.today().slice(0, 7), ...x } = t, ref = col.doc(m), body = { k: 'mes', tx: { [id]: { del: false, to: null, cat: null, note: '', loan: null, ...x } } };
+  if (S.months.has(m) || (await ref.get()).exists) await ref.update(body); else await ref.set(body);
+});
+const fail = e => e?.code === 'timeout' ? 'La conexión está lenta. Podés tocar el botón otra vez: no se repite.' : e?.code === 'quota_exceeded' ? 'No queda espacio para guardar.' : 'No se guardó. Revisá la conexión y probá otra vez.';
+function toast(msg, undo) {
+  clearTimeout(tt); const el = $('toast'); if (S.cfg && !openGate) return; el.textContent = '';
+  const s = document.createElement('span'); s.textContent = msg; el.append(s);
+  if (undo) { const b = document.createElement('button'); b.textContent = 'Deshacer'; b.onclick = () => { el.hidden = true; undo().catch(e => toast(fail(e))) }; el.append(b) }
+  el.hidden = false; tt = setTimeout(() => el.hidden = true, 7000);
+}
+// Ninguna congelada puede quedar en negativo
+const vaultOk = next => { const B = Core.balances({ ...S, ...next }); return S.vaults.every(v => B[v.id] >= 0) };
+
+/* ---------- Entrada ---------- */
+// La contraseña nunca se guarda: solo una huella con sal que no permite recuperarla
+let openGate = false, gateMode = '', tries = 0, waitTo = 0, resume = null, hiddenAt = 0;
+const b64 = u => btoa(String.fromCharCode(...new Uint8Array(u))), un64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function digest(pass, salt, it) { const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass.normalize('NFC')), 'PBKDF2', false, ['deriveBits']); return b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: un64(salt), iterations: it }, k, 256)) }
+async function makeLock(user, pass) { const salt = b64(crypto.getRandomValues(new Uint8Array(16))), it = 310000; return { user, salt, it, hash: await digest(pass, salt, it) } }
+const pwd = (id, l, ac) => `<label class="pw">${l}<input id="${id}" type="password" autocomplete="${ac}" autocapitalize="none" maxlength="100"><button type="button" data-see="${id}">Mostrar</button></label>`;
+const checkNew = (p, q) => p.length < 8 ? 'La contraseña necesita al menos 8 caracteres.' : p !== q ? 'Las dos contraseñas no son iguales.' : '';
+function drawGate() {
+  const m = S.cfg.lock ? 'in' : 'new'; if (gateMode === m) return; gateMode = m;
+  const usr = `<label>Usuario<input id="g-user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40"></label>`;
+  $('gate').innerHTML = '<img class="marca" src="marca.jpg" alt="Banco JARE, tu respaldo financiero">' + (m === 'in' ? `<h1>Entrá a tu banco</h1><form id="gform">${usr}${pwd('g-pass', 'Contraseña', 'current-password')}<p class="err" id="gerr" role="alert"></p><button class="btn" id="gok">Entrar</button><p class="s mut">Con Face ID o huella: tocá la contraseña, luego la llave del teclado, y escogé JARE.</p></form>`
+    : `<div><h1>Creá tu acceso</h1><p class="mut">Lo vas a usar cada vez que abrás la app.</p></div><form id="gform">${usr}${pwd('g-pass', 'Contraseña nueva', 'new-password')}${pwd('g-pass2', 'Repetí la contraseña', 'new-password')}<button type="button" class="btn alt" id="gcopy">Copiar usuario y contraseña</button><p class="s mut">Guardala en la app Contraseñas de tu iPhone. Después la pegás o la completás con tu cara o tu huella.</p><p class="err" id="gerr" role="alert"></p><button class="btn" id="gok">Crear acceso</button></form>`);
+  if (m === 'in') try { $('g-user').value = localStorage.banco_user || '' } catch { }
+  $('gform').onsubmit = async e => {
+    e.preventDefault(); const u = $('g-user').value.trim().toLowerCase(), p = $('g-pass').value, er = $('gerr'), b = $('gok'); er.textContent = ''; if (b.disabled) return;
+    if (!col) { er.textContent = 'Esperá un momento, está conectando.'; return }
+    b.disabled = true;
+    try {
+      if (m === 'new') { const bad = u.length < 3 ? 'El usuario necesita al menos 3 letras.' : checkNew(p, $('g-pass2').value); if (bad) { er.textContent = bad; return } const lock = await makeLock(u, p); await run(() => col.doc('cfg').update({ lock })) }
+      else {
+        if (Date.now() < waitTo) { er.textContent = 'Demasiados intentos. Esperá ' + Math.ceil((waitTo - Date.now()) / 1000) + ' segundos.'; return }
+        const k = S.cfg.lock, good = await digest(p, k.salt, k.it) === k.hash && u === k.user;
+        if (!good) { if (++tries % 5 === 0) waitTo = Date.now() + 3e4; er.textContent = 'Usuario o contraseña incorrectos.'; $('g-pass').value = ''; return }
+      }
+      tries = 0; try { localStorage.banco_user = u } catch { }
+      openGate = true; gateMode = ''; $('gate').innerHTML = ''; render(); if (resume) { const r = resume; resume = null; if (!must() || r.f === 'reporte') try { open(r.f, r.a, r.v) } catch { } } nag(); readMail();
+    } catch (x) { console.error(x); er.textContent = fail(x) } finally { b.disabled = false }
+  };
+}
+function lockNow() { if (!S.cfg?.lock) return; openGate = false; backQ = false; if ($('dlg').open) $('dlg').close(); $('toast').hidden = true; render() }
+
+/* ---------- Pantallas ---------- */
+const sign = t => t.type === 'loan' || t.type === 'tras' || t.type === 'cong' || t.type === 'desc' ? 0 : t.type === 'ajuste' ? Math.sign(t.amt) : ['sin', 'ing', 'sal'].includes(t.type) ? 1 : -1;
+const allTx = () => [...S.tx, ...S.loans.map(l => ({ id: l.id, type: 'loan', amt: l.amt, acc: l.dst, to: l.src, d: l.d, at: l.at, note: l.name }))].sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : b.at - a.at);
+const row = t => {
+  const s = sign(t), where = t.type === 'loan' || t.type === 'desc' ? name(t.to) + ' → ' + name(t.acc) : t.to ? name(t.acc) + ' → ' + name(t.to) : name(t.acc);
+  return `<button class="row" data-f="ver" data-a="${esc(t.id)}"><span><b>${esc(t.note || T[t.type])}</b><small>${esc([T[t.type], t.cat, where].filter(Boolean).join(', '))}</small></span><span class="n ${s > 0 ? 'pos' : s < 0 ? 'neg' : ''}">${s > 0 ? '+' : s < 0 ? '−' : ''}${money(Math.abs(t.amt))}</span></button>`;
+};
+const byDay = L => { const g = []; for (const t of L) g.at(-1)?.d === t.d ? g.at(-1).l.push(t) : g.push({ d: t.d, l: [t] }); return g.map(x => `<p class="day">${esc(fecha(x.d, { weekday: 'long', day: 'numeric', month: 'long' }))}</p><div class="box">${x.l.map(row).join('')}</div>`).join('') };
+
+function render() {
+  const shut = !!S.cfg && !openGate; $('gate').hidden = !shut;
+  if (shut) { drawGate(); for (const v of ['v-inicio', 'v-mov', 'v-cta', 'v-plan', 'v-pre', 'v-con', 'cfg', 'eye']) $(v).hidden = true; document.querySelector('nav').hidden = true; $('bank').textContent = S.cfg.name; return }
+  $('v-inicio').hidden = false;
+  for (const v of ['inicio', 'mov', 'cta', 'plan', 'pre', 'con']) $('v-' + v).hidden = v !== tab || (!S.cfg && v !== 'inicio');
+  document.querySelectorAll('nav button').forEach(b => b.dataset.t === (tab === 'cta' ? 'inicio' : tab) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  document.querySelector('nav').hidden = !S.cfg; $('cfg').hidden = $('eye').hidden = !S.cfg;
+  $('setup').hidden = !(S.ready && !S.cfg); $('home').hidden = !S.cfg;
+  if (!S.cfg) return;
+  $('bank').textContent = S.cfg.name;
+  const B = Core.balances(S), td = Core.today(), ice = S.vaults.reduce((x, v) => x + B[v.id], 0);
+  const L = S.loans.map(l => ({ l, st: Core.loan(l, S.tx, td) })), debt = L.reduce((x, o) => x + o.st.owed, 0);
+  if (tab === 'inicio') {
+    $('total').textContent = money(S.accs.reduce((x, a) => x + B[a.id], ice));
+    const next = L.filter(o => o.st.owed).sort((a, b) => a.st.due < b.st.due ? -1 : 1)[0];
+    const bk = id => Core.BANKS[S.cfg.mail?.banks?.[id]]?.name || '', chip = '<svg viewBox="0 0 44 34" aria-hidden="true"><rect x=".5" y=".5" width="43" height="33" rx="7" fill="#d5d7dc" stroke="#7d8189"/><path d="M0 12h14v10H0M44 12H30v10h14M14 0v34M30 0v34" fill="none" stroke="#7d8189"/></svg>';
+    $('stack').innerHTML = S.accs.map((a, i) => `<button class="pc p${i % 3}" data-c="${esc(a.id)}"><span class="top"><span><strong>${esc(a.name)}</strong><small>${esc(bk(a.id) || 'Disponible')}</small></span><span class="n">${money(B[a.id])}</span></span></button>`).join('')
+      + `<button class="pc pi" data-c="ice"><svg viewBox="0 0 360 204" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h150L84 92 0 60z" fill="#e6f6fa"/><path d="M150 0h130l-60 74L84 92z" fill="#c9eaf2"/><path d="M280 0h80v128L220 74z" fill="#b9e1ec"/><path d="M84 92l136-18 34 130H40z" fill="#9bd0df"/><path d="M220 74l140 54v76H254z" fill="#82bfd0"/></svg><span class="top"><span><strong>Congelado</strong><small>${S.vaults.length ? 'Guardado, no se gasta' : 'Tocá para verlo'}</small></span><span class="n">${money(ice)}</span></span><span class="bot">${chip}<span>${esc(S.cfg.name)}</span></span></button>`
+      + (debt ? `<button class="debt" style="margin-inline:0;width:100%" data-t="pre"><span>Le debés a tu banco<small>${next.st.late ? 'Atrasado ' + next.st.late + (next.st.late === 1 ? ' día' : ' días') : 'Próxima cuota: ' + esc(fecha(next.st.due, { day: 'numeric', month: 'short' }))}</small></span><span class="n">${money(debt)}</span></button>` : '');
+    $('atj').hidden = !S.cfg.mail || !!S.cfg.mail.sms || !Object.values(S.cfg.mail.banks).includes('bn');
+    const R = S.cfg.rep, due = late(), nx = R && new Date(R.at + EVERY); $('rep').className = due ? 'due' : ''; $('rept').textContent = due ? 'Te toca reportar' : 'Reporte al día';
+    $('reps').textContent = !R ? 'Escribí el saldo de tus dos bancos' : 'Último a las ' + hour(R.at) + (due ? '' : nx.getHours() >= 22 || nx.getHours() < 7 ? ', el próximo a las 7:00 a. m.' : ', el próximo a las ' + hour(nx)); $('repg').textContent = 'Reportar'; if (R?.fx) $('reps').textContent += ' Dólar: compra ' + money(R.fx.c) + ', venta ' + money(R.fx.v);
+    const ls = S.accs.map(x => loose(x.id)).filter(Boolean); $('exp').innerHTML = ls.map(t => `<button class="row" data-f="exp" data-a="${esc(t.id)}"><span><b>${t.amt < 0 ? 'Salieron' : 'Entraron'} ${money(Math.abs(t.amt))} sin explicar</b><small>${esc(name(t.acc))}</small></span><span class="go">Explicar</span></button>`).join('');
+    const low = S.cfg.low > 0 ? S.accs.filter(x => B[x.id] < S.cfg.low) : [];
+    $('alr').innerHTML = low.map(x => `<button class="row" data-f="cuenta" data-a="${esc(x.id)}"><span><b>Saldo bajo en ${esc(x.name)}</b><small>Queda menos de ${money(S.cfg.low)}</small></span><span class="n" style="color:var(--cop)">${money(B[x.id])}</span></button>`).join('') + dups().map(g => `<button class="row" data-f="dup" data-a="${esc(g.at(-1).id)}"><span><b>¿Cobro doble?</b><small>${esc(g[0].note)}, ${g.length} veces ${money(g[0].amt)}</small></span><span class="go">Revisar</span></button>`).join('');
+    $('soon').innerHTML = billList().filter(o => !o.paid && !o.later && o.left <= 3 && billOpen(o.b)).map(billRow).join('');
+    const M = S.cfg.mail; if (LOCAL) { $('mailt').textContent = 'Tus bancos'; $('mailst').textContent = M ? S.accs.map(x => bk(x.id)).filter(Boolean).join(' y ') || 'Sin escoger' : 'Escogé de qué banco es cada cuenta'; $('mailgo').textContent = M ? 'Cambiar' : 'Escoger'; $('mailnow').hidden = $('atj').hidden = true } else { $('mailt').textContent = M ? M.addr : 'Leer avisos de mi Gmail';
+    $('mailst').textContent = !M ? 'Tocá para activarlo' : mailMsg || 'Activado'; $('mailgo').textContent = M ? 'Cambiar' : 'Activar'; $('mailnow').hidden = !M; }
+    $('pend').innerHTML = pend.length ? `<p class="day">${pend.length === 1 ? 'Un aviso' : pend.length + ' avisos'} por revisar</p>` + pend.map(p => `<button class="row" data-f="rev" data-a="${esc(p.id)}"><span><b>${esc(p.note)}</b><small>${esc(T[p.type] + ', ' + fecha(p.d))}</small></span><span class="n">${p.amt > 0 ? money(p.amt) : 'Falta monto'}</span></button>`).join('') : '';
+    $('last').innerHTML = allTx().slice(0, 8).map(row).join('') || '<p class="mut" style="padding:18px">Todavía no hay movimientos. Registrá tu primera compra o SINPE arriba.</p>';
+  }
+  if (dlg?.f === 'reporte') F.reporte.live();
+  if (tab === 'mov') renderMov();
+  if (tab === 'plan') renderPlan(B, L);
+  if (tab === 'cta') renderOne(B);
+  if (tab === 'pre') $('loans').innerHTML = L.sort((a, b) => (!a.st.owed - !b.st.owed) || b.l.at - a.l.at).map(({ l, st }) => st.owed ? `<article class="card l"><h3>${esc(l.name)}</h3><div class="n">${money(st.owed)}</div><p class="s">Para cancelarlo hoy. ${money(Math.round(st.bal))} de capital y ${money(st.owed - Math.round(st.bal))} de interés.</p>
+<div class="bar"><i style="width:${Math.max(0, Math.min(100, 100 - st.bal / l.amt * 100))}%"></i></div>
+${st.late ? `<p class="late">La cuota venció el ${esc(fecha(st.due))}. ${l.mora ? 'Está corriendo mora.' : ''}</p>` : ''}
+<div class="kv"><span>Próxima cuota<b>${money(st.next)}</b></span><span>Se cobra<b>${esc(fecha(st.due))}</b></span><span>Cuotas cubiertas<b>${st.covered} de ${l.n}</b></span><span>Interés anual<b>${l.rate}%${l.mora ? ' + ' + l.mora + '% de mora' : ''}</b></span><span>Interés pagado<b>${money(Math.round(st.intPaid))}</b></span><span>Cobro automático<b>${l.auto ? 'Sí, de ' + esc(name(l.dst)) : 'No'}</b></span></div>
+<div class="acts"><button data-f="pay" data-a="${esc(l.id)}">Pagar</button><button class="g" data-auto="${esc(l.id)}">${l.auto ? 'Quitar' : 'Activar'} cobro automático</button></div></article>`
+    : `<article class="card off"><h3>${esc(l.name)}</h3><p class="s">Cancelado${st.closed ? ' el ' + esc(fecha(st.closed)) : ''}. Pediste ${money(l.amt)} y pagaste ${money(Math.round(st.intPaid))} de interés a tu banco.</p></article>`).join('')
+    || '<div class="card l"><h3>Prestate a vos mismo, en serio</h3><p>Sacás plata de una cuenta congelada o de una de tus cuentas y la devolvés en cuotas con intereses. El interés vuelve a donde salió la plata, así que tu ahorro crece.</p></div>';
+  if (tab === 'con') $('vaults').innerHTML = S.vaults.map(v => {
+    const out = L.filter(o => o.l.src === v.id), lent = out.reduce((x, o) => x + o.st.bal, 0), win = out.reduce((x, o) => x + o.st.intPaid, 0), open = !v.until || v.until <= td;
+    return `<article class="card v"><h3>${esc(v.name)}</h3><div class="n">${money(B[v.id])}</div><p class="s">${v.until ? (open ? 'Se liberó el ' : 'Congelada hasta el ') + esc(fecha(v.until)) : 'Sin fecha, la abrís cuando querás'}. La plata está en ${esc(name(v.acc))}.</p>
+${v.goal ? `<div class="bar"><i style="width:${Math.min(100, B[v.id] / v.goal * 100)}%"></i></div><p class="s">Meta: ${money(v.goal)}</p>` : ''}
+${lent || win ? `<div class="kv"><span>Prestado<b>${money(Math.round(lent))}</b></span><span>Interés ganado<b>${money(Math.round(win))}</b></span></div>` : ''}
+<div class="acts" style="margin-top:12px"><button data-f="freeze" data-a="${esc(v.id)}">Congelar más</button><button class="g" data-c="${esc(v.id)}">Movimientos</button>${B[v.id] > 0 ? (open ? `<button class="g" data-f="melt" data-a="${esc(v.id)}">Descongelar</button>` : '') + `<button class="g" data-f="loan" data-a="${esc(v.id)}">Pedir prestado</button>` : ''}<button class="g" data-f="vault" data-a="${esc(v.id)}">Editar</button></div></article>`;
+  }).join('') || '<div class="card v"><h3>Plata que no se toca</h3><p>Creá una cuenta congelada con fecha. Antes de ese día solo podés sacar plata pidiéndola prestada con intereses.</p></div>';
+}
+// Pagos: cada mes, cada quincena o una sola vez. El id del pago lleva el periodo, para no repetirse
+const billOpen = b => debt(b) !== 0;
+const occ = (b, ym) => { const [y, m] = ym.split('-').map(Number), last = new Date(y, m, 0).getDate(), p = 'b-' + b.id + '-', on = n => ym + '-' + String(Math.min(n, last)).padStart(2, '0');
+  const L = b.freq === 'una' ? (b.date.startsWith(ym) ? [[b.date, p + 'u']] : []) : b.freq === 'quin' ? [[on(((b.day - 1) % 15) + 1), p + ym.replace('-', '') + 'a'], [on(((b.day - 1) % 15) + 16), p + ym.replace('-', '') + 'b']] : [[on(b.day), p + ym.replace('-', '')]];
+  return L.map(([due, pid]) => ({ b, due, pid, paid: S.tx.some(t => t.id === pid), left: Core.day(due) - Core.day(Core.today()) })) };
+// Del mes pasado solo lo atrasado; lo que venció antes de anotarlo no se cobra
+const billList = () => { const mm = Core.today().slice(0, 7), at = k => Core.addMonths(mm + '-01', k).slice(0, 7);
+  return S.bills.flatMap(b => { const ok = o => o.paid || o.due >= dayOf(b.at), old = b.freq === 'una' ? S.bills.length && b.date < mm ? occ(b, b.date.slice(0, 7)) : [] : occ(b, at(-1)); const L = [...old.filter(o => !o.paid && ok(o)), ...occ(b, mm).filter(ok)]; return L.length ? L : b.freq === 'una' ? (b.date > mm ? occ(b, b.date.slice(0, 7)).map(o => ({ ...o, later: true })) : []) : occ(b, at(1)).slice(0, 1).map(o => ({ ...o, later: true })) }).sort((x, y) => x.paid - y.paid || (x.due < y.due ? -1 : 1)) };
+const coming = () => { const mm = Core.today().slice(0, 7), n = Core.addMonths(mm + '-01', 1).slice(0, 7), L = billList().filter(o => !o.paid && billOpen(o.b)); for (const b of S.bills) if (billOpen(b)) for (const o of occ(b, n)) if (!o.paid && !L.some(x => x.pid === o.pid)) L.push(o); return L };
+// Quincena: del 1 al 15 y del 16 a fin de mes
+const quin = () => { const td = Core.today(), ym = td.slice(0, 7), a = +td.slice(8) <= 15, last = new Date(+ym.slice(0, 4), +ym.slice(5), 0).getDate(); return { k: ym + (a ? 'a' : 'b'), from: ym + (a ? '-01' : '-16'), to: ym + '-' + (a ? '15' : last) } };
+const quinTxt = q => 'Del ' + +q.from.slice(8) + ' al ' + +q.to.slice(8) + ' de ' + fecha(q.to, { month: 'long' });
+const quinPays = () => { const q = quin(); return [...coming().filter(o => o.due <= q.to).map(o => ({ d: o.due, n: o.b.name, x: o.b.amt })), ...S.loans.map(l => ({ l, st: Core.loan(l, S.tx, Core.today()) })).filter(o => o.st.owed && o.st.due <= q.to).map(o => ({ d: o.st.due, n: 'Cuota de ' + o.l.name, x: o.st.next }))].sort((x, y) => x.d < y.d ? -1 : 1) };
+// Dos compras iguales el mismo día en el mismo lugar: puede ser un cobro doble
+const dups = () => { const lim = Core.str(Core.day(Core.today()) - 7), g = {}; for (const t of S.tx) if (t.type === 'gasto' && t.note && !t.ok && t.d >= lim) (g[[t.acc, t.d, t.amt, t.note.toLowerCase().trim()].join('|')] ||= []).push(t); return Object.values(g).filter(x => x.length > 1).map(x => x.sort((p, q) => p.at - q.at)) };
+const debt = b => b.debt > 0 ? Math.max(0, Math.round((b.debt - S.tx.filter(t => t.id.startsWith('b-' + b.id + '-')).reduce((x, t) => x + t.amt, 0)) * 100) / 100) : null;
+// Gasto diario promedio de los últimos 30 días, sin los pagos fijos. Pide al menos una semana de historia
+function pace() { const td = Core.day(Core.today()), G = S.tx.filter(t => t.type === 'gasto' && !t.id.startsWith('b-') && Core.day(t.d) > td - 30); if (!G.length) return null; const span = td - Math.min(...G.map(t => Core.day(t.d))) + 1; return span < 7 ? null : G.reduce((x, t) => x + t.amt, 0) / span }
+// Redondeo: cada compra aparta el vuelto en una congelada de la misma cuenta
+async function round(t, gone) {
+  const R = S.cfg.round, v = R && S.vaults.find(v => v.id === R.v), id = 'r-' + t.id, old = S.tx.find(x => x.id === id);
+  let x = !gone && v && t.type === 'gasto' && t.acc === v.acc ? Math.round((Math.ceil(t.amt / R.step) * R.step - t.amt) * 100) / 100 : 0;
+  if (!old && (!x || gone || Core.balances(S)[t.acc] - x < 0)) return; if (old && gone !== true && !R) return;
+  if (old && !x && Core.balances(S)[old.to] < old.amt) return;
+  await putTx({ ...(old || { id, at: Date.now() }), type: 'cong', acc: old?.acc || t.acc, to: old?.to || v.id, amt: x || old.amt, note: 'Vuelto de ' + (t.note || 'compra'), d: t.d, del: !x });
+}
+// Parte del salario se congela sola al registrarse
+async function payday(t, gone) {
+  const R = S.cfg.sal, v = R && S.vaults.find(v => v.id === R.v), id = 's-' + t.id, old = S.tx.find(x => x.id === id);
+  const x = !gone && v && t.type === 'sal' && t.acc === v.acc ? Math.floor(t.amt * R.pct / 100) : 0;
+  if ((!old && !x) || (old && !gone && !R) || (old && !x && Core.balances(S)[old.to] < old.amt)) return;
+  await putTx({ ...(old || { id, at: Date.now() }), type: 'cong', acc: old?.acc || t.acc, to: old?.to || v.id, amt: x || old.amt, note: 'Ahorro del salario', d: t.d, del: !x });
+}
+const billRow = o => { const f = esc(fecha(o.due, { day: 'numeric', month: 'short' })), D = debt(o.b); return `<button class="row" data-f="${o.paid || o.later ? 'bill' : 'paybill'}" data-a="${esc(o.paid || o.later ? o.b.id : o.pid)}"><span><b>${esc(o.b.name)}</b><small>${o.paid ? 'Pagado' + (o.b.freq === 'quin' ? ', ' + f : ' este mes') : o.left < 0 ? 'Venció el ' + f : o.left === 0 ? 'Vence hoy' : o.left === 1 ? 'Vence mañana' : 'Vence el ' + f}${D === null ? '' : D ? '. Debés ' + money(D) : '. Deuda cancelada'}</small></span><span class="n ${o.paid ? 'pos' : ''}">${money(o.b.amt)}</span></button>` };
+function renderPlan(B, L) {
+  const bl = billList(), dt = S.bills.reduce((x, b) => x + (debt(b) || 0), 0), mm = Core.today().slice(0, 7), end = mm + '-31', open = bl.filter(o => !o.paid && !o.later && billOpen(o.b)).reduce((x, o) => x + o.b.amt, 0), cu = L.filter(o => o.st.owed && o.st.due <= end).reduce((x, o) => x + o.st.next, 0);
+  $('free').textContent = money(S.accs.reduce((x, a) => x + B[a.id], 0) - open - cu); $('freeh').textContent = 'Lo disponible menos ' + money(open) + ' de pagos fijos' + (cu ? ' y ' + money(cu) + ' de cuotas' : '') + ' que faltan este mes.' + (dt ? ' Deudas en total: ' + money(dt) + '.' : '');
+  const free = S.accs.reduce((x, a) => x + B[a.id], 0) - open - cu, pc = pace(), dl_ = new Date(+mm.slice(0, 4), +mm.slice(5), 0).getDate() - +Core.today().slice(8), pj = pc === null ? null : Math.round(free - pc * dl_);
+  $('proj').innerHTML = pj === null ? '<span class="mut s">Con una semana de compras te muestro cómo vas a cerrar el mes.</span>' : `A este ritmo cerrás el mes con <b class="n">${money(pj)}</b>. <span class="mut s">Gastás ${money(Math.round(pc))} por día.</span>`;
+  $('bills').innerHTML = bl.map(billRow).join('') || '<p class="mut" style="padding:18px">Agregá alquiler, luz, internet, préstamos o suscripciones, con el día en que vencen.</p>';
+  const td = Core.day(Core.today()), ev = [];
+  for (const o of coming()) ev.push([o.due, o.b.name, o.b.amt]);
+  for (const o of L) if (o.st.owed) ev.push([o.st.due, 'Cuota de ' + o.l.name, o.st.next]);
+  for (const v of S.vaults) if (v.until) ev.push([v.until, 'Se libera ' + v.name, null]);
+  const qp = quinPays(), qd = S.cfg.quin?.k === quin().k; $('qt').textContent = quinTxt(quin()); $('qn').textContent = money(qp.reduce((x, p) => x + p.x, 0)); $('qs').textContent = !qp.length ? 'No quedan pagos en esta quincena.' : (qp.length === 1 ? 'Un pago' : qp.length + ' pagos') + ' por hacer.' + (qd ? (LOCAL ? ' Ya los revisaste el ' : ' Te mandé el correo el ') + fecha(dayOf(S.cfg.quin.at), { day: 'numeric', month: 'long' }) + '.' : '');
+  $('agenda').innerHTML = ev.filter(e => Core.day(e[0]) <= td + 30 && (e[2] !== null || Core.day(e[0]) >= td)).sort((x, y) => x[0] < y[0] ? -1 : 1).map(e => `<div class="row"><span><b>${esc(e[1])}</b><small>${esc(fecha(e[0], { weekday: 'long', day: 'numeric', month: 'long' }))}${Core.day(e[0]) < td ? ', atrasado' : ''}</small></span><span class="n">${e[2] === null ? '' : money(e[2])}</span></div>`).join('') || '<p class="mut" style="padding:18px">No hay pagos ni fechas en los próximos 30 días.</p>';
+  const sp = {}; S.tx.filter(t => t.type === 'gasto' && t.d.startsWith(mm)).forEach(t => sp[t.cat || 'Otros'] = (sp[t.cat || 'Otros'] || 0) + t.amt); const bu = S.cfg.budget || {};
+  $('buds').innerHTML = CATS.filter(c => bu[c] > 0).map(c => { const s = sp[c] || 0, r = bu[c] - s; return `<div class="bg ${r < 0 ? 'over' : ''}"><span>${esc(c)}<b class="n">${r < 0 ? 'Te pasaste ' + money(-r) : 'Quedan ' + money(r)}</b></span><div class="bar"><i style="width:${Math.min(100, s / bu[c] * 100)}%"></i></div></div>` }).join('') || '<p class="mut" style="padding:18px">Ponele un límite mensual a cada categoría y mirá cuánto te queda.</p>';
+}
+// Historial de un solo lugar: una cuenta, una congelada o todo lo congelado ('ice')
+let one = null;
+const inOne = p => one === 'ice' ? S.vaults.some(v => v.id === p) : p === one;
+function ledger() {
+  const loans = S.loans.map(l => ({ t: { id: l.id, type: 'loan', amt: l.amt, acc: l.dst, to: l.src, d: l.d, at: l.at, note: l.name }, legs: [[l.src, -l.amt], [l.dst, l.amt]] }));
+  const all = [...S.tx.map(t => ({ t, legs: Core.legs(t, S.loans) })), ...loans].map(e => ({ ...e, x: Math.round(e.legs.reduce((s, [p, x]) => inOne(p) ? s + x : s, 0) * 100) / 100, hit: e.legs.some(l => inOne(l[0])) })).filter(e => e.hit).sort((p, q) => p.t.d < q.t.d ? -1 : p.t.d > q.t.d ? 1 : p.t.at - q.t.at);
+  const open = S.accs.find(a => a.id === one)?.open || 0; let s = open; for (const e of all) e.s = s = Math.round((s + e.x) * 100) / 100;
+  return { all, open };
+}
+const oneName = () => one === 'ice' ? 'Congelado' : name(one);
+const other = e => { const o = e.legs.find(l => !inOne(l[0]))?.[0]; return o ? (e.x < 0 ? 'Hacia ' : 'Desde ') + name(o) : '' };
+function oneView() {
+  const { all, open } = ledger(), now = Core.today().slice(0, 7), ms = [...new Set([now, ...all.map(e => e.t.d.slice(0, 7))])].sort().reverse();
+  opts($('am'), [['', 'Todo'], ...ms.map(m => [m, fecha(m + '-01', { month: 'long', year: 'numeric' })])]);
+  const m = $('am').value, L = all.filter(e => e.t.d.startsWith(m)), before = m ? all.filter(e => e.t.d < m).at(-1)?.s ?? open : open;
+  return { all, open, m, L, before, inn: L.reduce((s, e) => e.x > 0 ? s + e.x : s, 0), out: L.reduce((s, e) => e.x < 0 ? s - e.x : s, 0), end: L.at(-1)?.s ?? before };
+}
+function renderOne(B) {
+  const isAcc = S.accs.findIndex(a => a.id === one), v = S.vaults.find(v => v.id === one); if (isAcc < 0 && !v && one !== 'ice') { tab = 'inicio'; return render() }
+  const w = oneView(), bal = one === 'ice' ? S.vaults.reduce((s, v) => s + B[v.id], 0) : B[one], bank = Core.BANKS[S.cfg.mail?.banks?.[one]]?.name, fr = isAcc >= 0 ? Math.round((phys(one, B) - B[one]) * 100) / 100 : 0;
+  $('aone').innerHTML = `<div class="pc one ${isAcc >= 0 ? 'p' + isAcc % 3 : 'pi'}"><span><strong>${esc(oneName())}</strong><small>${esc(isAcc >= 0 ? bank || 'Cuenta' : v ? 'Guardada en ' + name(v.acc) : 'Todas tus congeladas')}</small></span><span><small>${isAcc >= 0 ? 'Disponible' : 'Congelado'}</small><span class="n">${money(bal)}</span>${fr ? `<small>Además, ${money(fr)} congelado en este banco</small>` : ''}</span></div>`;
+  const I = { gasto: 'M5 8h14l-1 12H6zM9 8V6a3 3 0 0 1 6 0v2', sin: 'M12 4v12M7 11l5 5 5-5M5 20h14', tras: 'M4 9h15l-4-4M20 15H5l4 4', cuad: 'M5 12l4.500 4.500L19 7', ice: 'M12 3v18M4.200 7.500l15.600 9M19.800 7.500l-15.600 9' }, bt = (attr, ic, t) => `<button ${attr}><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${I[ic]}"/></svg></i>${t}</button>`;
+  $('abtn').innerHTML = isAcc >= 0 ? bt('data-n="gasto"', 'gasto', 'Compra') + bt('data-n="sin"', 'sin', 'SINPE entró') + bt('data-n="tras"', 'tras', 'Mover') + bt(`data-f="cuenta" data-a="${esc(one)}"`, 'cuad', 'Cuadrar') : bt(v ? `data-f="freeze" data-a="${esc(one)}"` : 'data-t="con"', 'ice', v ? 'Congelar más' : 'Mis congeladas');
+  $('asum').innerHTML = `<div>Entró<div class="n" style="padding:0;color:var(--pos)">${money(w.inn)}</div></div><div>Salió<div class="n" style="padding:0">${money(w.out)}</div></div>`;
+  const nz = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''), q = nz($('aq').value.trim()), g = [];
+  for (const e of [...w.L].reverse()) { if (q && !nz([e.t.note, e.t.cat, T[e.t.type], e.t.amt, other(e)].join(' ')).includes(q)) continue; g.at(-1)?.d === e.t.d ? g.at(-1).l.push(e) : g.push({ d: e.t.d, l: [e] }) }
+  $('alist').innerHTML = g.map(x => `<p class="day">${esc(fecha(x.d, { weekday: 'long', day: 'numeric', month: 'long' }))}</p><div class="box">${x.l.map(e => `<button class="row" data-f="ver" data-a="${esc(e.t.id)}"><span><b>${esc(e.t.note || T[e.t.type])}</b><small>${esc([T[e.t.type], e.t.cat, other(e)].filter(Boolean).join(', '))}</small></span><span><span class="n ${e.x > 0 ? 'pos' : ''}" style="display:block;text-align:right">${e.x > 0 ? '+' : e.x < 0 ? '−' : ''}${money(Math.abs(e.x))}</span><small class="sl">Saldo <span class="n" style="font-size:13px">${money(e.s)}</span></small></span></button>`).join('')}</div>`).join('') || `<p class="in mut" style="padding-top:18px">${q ? 'No encontré movimientos con eso.' : 'Esta cuenta no tiene movimientos ' + (w.m ? 'en este mes.' : 'todavía.')}</p>`;
+}
+function opts(sel, list) {
+  const key = JSON.stringify(list); if (sel.dataset.k === key) return;
+  const v = sel.value; sel.dataset.k = key; sel.innerHTML = list.map(([a, b]) => `<option value="${esc(a)}">${esc(b)}</option>`).join('');
+  if (list.some(x => x[0] === v)) sel.value = v;
+}
+function renderMov() {
+  const all = allTx(), now = Core.today().slice(0, 7), ms = [...new Set([now, ...all.map(t => t.d.slice(0, 7))])].sort().reverse();
+  opts($('fm'), ms.map(m => [m, fecha(m + '-01', { month: 'long', year: 'numeric' })])); opts($('fa'), [['', 'Todas las cuentas'], ...S.accs.map(a => [a.id, a.name])]);
+  const m = $('fm').value, a = $('fa').value, nz = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''), q = nz($('q').value.trim());
+  const base = all.filter(t => t.d.startsWith(m) && (!a || t.acc === a || t.to === a));
+  const L = base.filter(t => !q || nz([t.note, t.cat, T[t.type], t.amt].join(' ')).includes(q));
+  const sum = f => base.filter(f).reduce((x, t) => x + t.amt, 0);
+  $('msum').innerHTML = `<div>Entró<div class="n">${money(sum(t => ['sin', 'ing', 'sal'].includes(t.type)))}</div></div><div>Salió<div class="n">${money(sum(t => ['gasto', 'sout'].includes(t.type)))}</div></div>`;
+  const pm = Core.addMonths(m + '-01', -1).slice(0, 7), cut = m === now ? Core.today().slice(8) : '31', out = (mm, c) => all.filter(t => ['gasto', 'sout'].includes(t.type) && t.d.startsWith(mm) && t.d.slice(8) <= c && (!a || t.acc === a)).reduce((x, t) => x + t.amt, 0), p0 = out(pm, cut), p1 = out(m, cut);
+  $('cmp').textContent = !p0 ? '' : p1 === p0 ? 'Igual que el mes anterior a esta fecha.' : 'Llevás ' + money(Math.abs(p1 - p0)) + (p1 > p0 ? ' más' : ' menos') + ' que el mes anterior a esta fecha.';
+  const six = Array.from({ length: 6 }, (_, i) => Core.addMonths(now + '-01', i - 5).slice(0, 7)).map(k => { const z = all.filter(t => t.d.startsWith(k) && (!a || t.acc === a)), q = f => z.filter(t => f.includes(t.type)).reduce((x, t) => x + t.amt, 0); return [k, q(['sin', 'ing', 'sal']), q(['gasto', 'sout'])] }).filter(x => x[1] || x[2]), mx = Math.max(1, ...six.flatMap(x => [x[1], x[2]]));
+  $('six').innerHTML = q || six.length < 2 ? '' : six.map(x => `<div class="mo"><span>${esc(fecha(x[0] + '-01', { month: 'short' }))}</span><div><i style="width:${x[1] / mx * 100}%"></i><span class="n">+${money(x[1])}</span><i class="o" style="width:${x[2] / mx * 100}%"></i><span class="n">−${money(x[2])}</span></div></div>`).join('');
+  const C = {}; base.filter(t => t.type === 'gasto').forEach(t => C[t.cat || 'Otros'] = (C[t.cat || 'Otros'] || 0) + t.amt);
+  const cs = Object.entries(C).sort((x, y) => y[1] - x[1]);
+  $('cats').innerHTML = q ? '' : cs.map(([c, n]) => `<div class="cat"><span>${esc(c)}</span><i style="width:${n / cs[0][1] * 100}%"></i><b>${money(n)}</b></div>`).join('');
+  $('list').innerHTML = byDay(L) || '<p class="in mut">No hay movimientos aquí.</p>';
+}
+
+/* ---------- Formularios ---------- */
+const inp = (id, l, v = '', x = '') => `<label>${l}<input id="f-${id}" value="${esc(v)}" autocomplete="off" ${x}></label>`;
+const amtI = (v = '', l = 'Monto') => inp('amt', l, v, 'inputmode="decimal" placeholder="₡0"');
+const sel = (id, l, list, v) => `<label>${l}<select id="f-${id}">${list.map(([a, b]) => `<option value="${esc(a)}"${a === v ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select></label>`;
+const accL = () => S.accs.map(a => [a.id, a.name]);
+const end = (ok, x = '') => `<p class="err" id="err" role="alert"></p><div class="end"><button type="button" class="btn alt" data-x>Cerrar</button>${x}${ok ? `<button class="btn" id="ok">${ok}</button>` : ''}</div>`;
+const V = id => $('f-' + id)?.value.trim() ?? '', bad = m => { throw { say: m } };
+const need = (id = 'amt') => { const n = Core.num(V(id)); return n > 0 ? n : bad('Escribí un monto mayor a cero.') };
+const needInt = () => { const n = need(); return n % 1 ? bad('En préstamos usá colones enteros.') : n };
+const needDate = () => { const d = V('d'); return !d ? bad('Elegí la fecha.') : d > Core.today() ? bad('La fecha no puede ser futura.') : d };
+const F = {
+  setup: { html: () => `<h2>Tus dos cuentas</h2>${inp('bank', 'Nombre de tu banco', S.cfg?.name || 'Mi banco', 'maxlength="30"')}${[0, 1].map(i => `<div class="two">${inp('n' + i, 'Cuenta ' + (i + 1), '', 'maxlength="24" placeholder="Ej. ' + ['Sueldo', 'Ahorros'][i] + '"')}${inp('s' + i, 'Saldo de hoy', '', 'inputmode="decimal" placeholder="₡0"')}</div>`).join('')}<p class="s mut">No hace falta poner números de cuenta ni claves.</p>${end('Abrir mi banco')}`,
+    async save() { if (S.cfg) return; const accs = [0, 1].map(i => ({ id: 'a' + (i + 1), name: V('n' + i) || bad('Poné un nombre a cada cuenta.'), open: V('s' + i) ? Core.num(V('s' + i)) : 0 })); if (accs.some(a => isNaN(a.open))) bad('Revisá los saldos.'); await put('cfg', { k: 'cfg', name: V('bank') || 'Mi banco', accs, d: Core.today() }) } },
+  cfg: { html: () => `<h2>Ajustes</h2>${inp('bank', 'Nombre de tu banco', S.cfg.name, 'maxlength="30"')}${S.accs.map((a, i) => inp('n' + i, 'Cuenta ' + (i + 1), a.name, 'maxlength="24"')).join('')}<div class="end"><button type="button" class="btn alt" data-f="clave">Cambiar contraseña</button><button type="button" class="btn alt" id="lock">Salir</button></div><div class="end"><button type="button" class="btn alt" data-f="reglas">Alertas y ahorro</button><button type="button" class="btn alt" data-f="revision">Revisar JARE</button></div><div class="end"><button type="button" class="btn alt" data-f="copia">Copia de seguridad</button></div>${end('Guardar')}`,
+    async save() { await put('cfg', { ...S.cfg, name: V('bank') || 'Mi banco', accs: S.accs.map((a, i) => ({ ...a, name: V('n' + i) || a.name })) }) } },
+  reporte: { html() { const B = Core.balances(S), r = S.cfg.rep; return `<h2>Reporte de saldos</h2><p class="mut">Abrí la app de cada banco y escribí el saldo que ves ahora.${r ? ' Último reporte a las ' + esc(hour(r.at)) : ''}</p>${S.accs.map((x, i) => `<div class="rp">${inp('r' + i, esc([x.name, Core.BANKS[S.cfg.mail?.banks?.[x.id]]?.name].filter(Boolean).join(', ')), '', 'inputmode="decimal" placeholder="₡0"')}<p class="s" id="rd${i}">JARE tiene ${money(phys(x.id, B))}</p></div>`).join('')}${fxOk() ? '' : `<div class="rp"><p><b>Tipo de cambio del dólar</b></p><div class="two">${inp('fc', 'Compra', '', 'inputmode="decimal" placeholder="₡0"')}${inp('fv', 'Venta', '', 'inputmode="decimal" placeholder="₡0"')}</div><p class="s mut">Solo una vez al día. Miralo en la app del BCR${r?.fx ? '. El último fue ' + money(r.fx.c) + ' y ' + money(r.fx.v) : ''}.</p></div>`}${must() ? '<p class="s mut">Tenés que enviar este reporte para usar JARE.</p>' : ''}${end('Enviar reporte').replace('>Cerrar<', must() ? '>Salir<' : '>Cerrar<')}` },
+    live() { const B = Core.balances(S); S.accs.forEach((x, i) => { const p = phys(x.id, B), n = Core.num(V('r' + i)), d = Math.round((n - p) * 100) / 100; $('rd' + i).textContent = isNaN(n) ? 'JARE tiene ' + money(p) : !d ? 'Calza exacto' : !S.cfg.rep ? 'Se guarda como saldo inicial' : d < 0 ? 'Salieron ' + money(-d) + ' que no has registrado' : 'Entraron ' + money(d) + ' que no has registrado' }) },
+    async save() { const B = Core.balances(S), first = !S.cfg.rep?.at, real = {}, todo = [];
+      S.accs.forEach((x, i) => { const n = Core.num(V('r' + i)); if (isNaN(n)) bad('Falta el saldo de ' + x.name + '.'); real[x.id] = n; const d = Math.round((n - phys(x.id, B)) * 100) / 100; if (d) todo.push([x.id, d]) });
+      let fx = S.cfg.rep?.fx; if (!fxOk()) { const c = Core.num(V('fc')), v = Core.num(V('fv')); if (!(c > 0)) bad('Falta el tipo de cambio de compra.'); if (!(v > 0)) bad('Falta el tipo de cambio de venta.'); if (c < 100 || v > 2000) bad('Revisá el tipo de cambio. Va en colones por un dólar.'); if (v < c) bad('La venta no puede ser menor que la compra. Revisá si los pusiste al revés.'); fx = { c, v, d: Core.today() } }
+      if (first) for (const [acc, amt] of todo) await putTx({ id: nid(), type: 'ajuste', acc, amt, note: 'Saldo inicial', d: Core.today(), at: Date.now() }); else await settle(todo.map(([p, d]) => [p, -d]));
+      await run(() => col.doc('cfg').update({ rep: { at: Date.now(), real, fx }, usd: fx.v })); tab = tab === 'cta' ? 'cta' : 'inicio'; return first || !todo.length ? 'Reporte enviado. Todo calza.' : 'Reporte enviado. Falta explicar ' + (todo.length === 1 ? 'una diferencia.' : 'dos diferencias.') } },
+  exp: { html(a) { const t = S.tx.find(t => t.id === a), out = t.amt < 0, other = S.accs.find(x => x.id !== t.acc), bn = S.cfg.mail?.banks?.[t.acc] === 'bn'; return `<h2>${out ? 'Salieron' : 'Entraron'} ${money(Math.abs(t.amt))}</h2><p class="mut">En ${esc(name(t.acc))}. Contá qué fue. Si fueron varios movimientos, registralos uno por uno.</p>${sel('type', '¿Qué fue?', (out ? ['gasto', 'sout', 'tras'] : ['sin', 'sal', 'ing', 'tras']).map(k => [k, k === 'tras' ? (out ? 'Lo pasé a ' : 'Vino de ') + (other?.name || 'otra cuenta') : T[k]]), out ? 'gasto' : bn ? 'sin' : 'ing')}${amtI(Math.abs(t.amt))}<div id="wcat">${sel('cat', 'Categoría', CATS.map(c => [c, c]), 'Comida')}</div>${inp('note', 'Detalle', '', 'maxlength="80" placeholder="Dónde, de quién o para qué"')}${end('Guardar')}` },
+    live() { $('wcat').hidden = V('type') !== 'gasto' },
+    async save(a) { const t = S.tx.find(t => t.id === a), amt = need(), type = V('type'), out = t.amt < 0, other = S.accs.find(x => x.id !== t.acc)?.id; if (amt > Math.abs(t.amt)) bad('Solo falta explicar ' + money(Math.abs(t.amt)) + '.');
+      const n = { id: dlg.id ||= nid(), type, amt, acc: type === 'tras' && !out ? other : t.acc, to: type === 'tras' ? (out ? other : t.acc) : null, cat: type === 'gasto' ? V('cat') : null, note: V('note'), d: Core.today(), at: Date.now() };
+      await putTx(n); await settle(Core.legs(n, S.loans)); return 'Guardado: ' + T[type] + ' de ' + money(amt) } },
+  mail: { html() { if (LOCAL) { const m = S.cfg.mail || {}, B = [['', 'Otro banco'], ...Object.entries(Core.BANKS).map(([k, b]) => [k, b.name])]; return `<h2>Tus bancos</h2>${S.accs.map((x, i) => sel('b' + i, esc(x.name) + ' es del banco', B, m.banks?.[x.id] || '')).join('')}${end('Guardar')}` } const m = S.cfg.mail || {}, B = [['', 'No leer avisos'], ...Object.entries(Core.BANKS).map(([k, b]) => [k, b.name])]; return `<h2>Leer avisos de mi Gmail</h2><p class="s mut">JARE solo lee los avisos del BCR y del Banco Nacional, tu colilla y los SINPE que te reenvía tu iPhone. No envía, borra ni cambia correos.</p>${inp('mail', 'Tu Gmail', m.addr || '', 'type="email" inputmode="email" autocapitalize="none" maxlength="120" placeholder="nombre@gmail.com"')}${S.accs.map((x, i) => sel('b' + i, esc(x.name) + ' es del banco', B, m.banks?.[x.id] || '')).join('')}${inp('pay', 'Correo que manda tu colilla de salario (opcional)', m.pay || '', 'type="email" inputmode="email" autocapitalize="none" maxlength="120"')}${m.since ? '' : sel('since', 'Desde cuándo', [['now', 'Solo avisos nuevos, desde ahora'], ['month', 'También los de este mes']], 'now')}${sel('mode', 'Cuando llegue un aviso', [['auto', 'Guardarlo solo'], ['ask', 'Mostrármelo antes de guardar']], m.mode || 'auto')}<p class="s mut" id="mhint"></p>${end('Guardar y leer')}` },
+    live() { if (LOCAL) return; $('mhint').textContent = V('since') === 'month' ? 'Después de traer los del mes, cuadrá el saldo de cada cuenta.' : '' },
+    async save() { if (LOCAL) { const banks = {}; S.accs.forEach((x, i) => banks[x.id] = V('b' + i)); await put('cfg', { ...S.cfg, mail: { banks } }); return 'Bancos guardados' } const addr = V('mail').toLowerCase(), m = S.cfg.mail || {}; if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addr)) bad('Revisá tu correo, por ejemplo nombre@gmail.com.');
+      const banks = {}; S.accs.forEach((x, i) => banks[x.id] = V('b' + i)); const used = Object.values(banks).filter(Boolean);
+      if (!used.length) bad('Elegí el banco de al menos una cuenta.'); if (new Set(used).size < used.length) bad('Cada cuenta tiene que ser de un banco distinto.');
+      const since = m.since || (V('since') === 'month' ? new Date(Core.today().slice(0, 7) + '-01T00:00:00').getTime() : Date.now());
+      const pay = V('pay').toLowerCase(); if (pay && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(pay)) bad('Revisá el correo de la colilla.');
+      const mail = { addr, pay, sms: !!m.sms, banks, mode: V('mode'), since, last: m.last && JSON.stringify(m.banks) === JSON.stringify(banks) ? m.last : null };
+      await put('cfg', { ...S.cfg, mail }); setTimeout(() => readMail(true), 300) } },
+  atajo: { html: () => `<h2>SINPE que te llegan al Nacional</h2><p class="mut">El Banco Nacional no avisa por correo cuando recibís un SINPE. Si te llega un SMS, tu iPhone puede reenviarlo a tu Gmail y JARE lo registra.</p><ol><li>Agregá tu Gmail en la app Mail del iPhone.</li><li>Abrí <b>Atajos</b>, entrá a <b>Automatización</b> y tocá <b>+</b>.</li><li>Elegí <b>Mensaje</b>. En “El mensaje contiene” poné <b>SINPE</b> y marcá <b>Ejecutar inmediatamente</b>.</li><li>Creá una automatización vacía y agregá la acción <b>Enviar correo</b>.</li><li>En el contenido poné <b>Entrada del atajo</b>. En destinatario, <b>${esc(S.cfg.mail.addr)}</b>. En asunto, <b>JARE</b>.</li><li>Quitá la opción de mostrar el correo antes de enviarlo.</li></ol><p class="s mut">No reenviés mensajes con códigos o claves.</p>${end('Ya lo hice')}`,
+    async save() { await run(() => col.doc('cfg').update({ mail: { sms: true } })); return 'Listo. El próximo SINPE debería entrar solo.' } },
+  rev: { html(a) { const p = pend.find(p => p.id === a); return `<h2>Aviso del banco</h2><p>${esc(p.note)}</p>${p.review ? `<p class="s mut">${p.amt > 0 ? 'Calculado con la venta del dólar de tu último reporte. Corregilo si tu banco rebajó otro monto.' : 'Escribí el monto que se rebajó en colones.'}</p>` : ''}${sel('type', 'Tipo', ['gasto', 'sin', 'sout', 'sal', 'ing', 'tras'].map(k => [k, T[k]]), p.type)}${amtI(p.amt > 0 ? p.amt : '')}<div class="two">${sel('acc', '<span id="lacc">Cuenta</span>', accL(), p.acc)}<div id="wto">${sel('to', 'Hacia', accL(), p.to || S.accs.find(x => x.id !== p.acc)?.id)}</div><div id="wcat">${sel('cat', 'Categoría', CATS.map(c => [c, c]), p.cat || 'Otros')}</div></div>${inp('note', 'Detalle', p.note, 'maxlength="80"')}${inp('d', 'Fecha', p.d, 'type="date"')}${end('Guardar', '<button type="button" class="btn alt" id="del">Ignorar</button>')}` },
+    live() { F.tx.live() },
+    async save(a) { const p = pend.find(p => p.id === a), type = V('type'), t = { id: a, type, amt: need(), acc: V('acc'), to: type === 'tras' ? V('to') : null, cat: type === 'gasto' ? V('cat') : null, note: V('note'), d: needDate(), at: p.at }; if (t.to === t.acc) bad('Elegí dos cuentas distintas.'); await putTx(t); if (p.at < (S.cfg.rep?.at || 0)) await settle(Core.legs(t, S.loans)); pend = pend.filter(x => x !== p); return 'Guardado: ' + money(t.amt) },
+    async del(a) { const p = pend.find(p => p.id === a); await putTx({ id: a, type: p.type, amt: p.amt > 0 ? p.amt : 0, acc: p.acc, note: p.note, d: p.d, at: p.at, del: true }); pend = pend.filter(x => x !== p) } },
+  clave: { html: () => `<h2>Cambiar contraseña</h2><p class="mut">Usuario: ${esc(S.cfg.lock.user)}</p>${pwd('p-old', 'Contraseña actual', 'current-password')}${pwd('p-new', 'Contraseña nueva', 'new-password')}${pwd('p-new2', 'Repetí la nueva', 'new-password')}${end('Cambiar')}`,
+    async save() { const k = S.cfg.lock; if (await digest($('p-old').value, k.salt, k.it) !== k.hash) bad('La contraseña actual no es correcta.'); const e = checkNew($('p-new').value, $('p-new2').value); if (e) bad(e); const lock = await makeLock(k.user, $('p-new').value); await run(() => col.doc('cfg').update({ lock })); return 'Contraseña cambiada' } },
+  dup: { html(a) { const g = dups().find(g => g.some(t => t.id === a)); return `<h2>¿Cobro doble?</h2><p>${esc(g[0].note)}, ${g.length} veces ${money(g[0].amt)} el ${esc(fecha(g[0].d))}.</p><p class="mut">Miralo en tu banco. Si solo lo cobró una vez, borrá el repetido.</p>${end('Son compras distintas', '<button type="button" class="btn alt" id="del">Borrar el repetido</button>')}` },
+    async save(a) { for (const t of dups().find(g => g.some(t => t.id === a)) || []) await putTx({ ...t, ok: true }); return 'Listo, no te aviso más de estas' },
+    async del(a) { const t = S.tx.find(t => t.id === a); await putTx({ ...t, del: true }); await round(t, true); toast('Repetido borrado', () => putTx(t)) } },
+  reglas: { html() { const R = S.cfg.round || {}; return `<h2>Alertas y ahorro</h2>${inp('low', 'Avisarme si una cuenta baja de', S.cfg.low || '', 'inputmode="decimal" placeholder="₡0"')}${S.vaults.length ? sel('step', 'Redondear cada compra y congelar el vuelto', [['0', 'No redondear'], ['100', 'A los ₡100'], ['500', 'A los ₡500'], ['1000', 'A los ₡1 000']], String(R.step || 0)) + sel('v', 'Guardar el vuelto en', S.vaults.map(v => [v.id, v.name + ', de ' + name(v.acc)]), R.v) + '<p class="s mut">Solo redondea compras hechas con la misma cuenta donde está esa plata.</p>' + `<div class="two">${inp('pct', 'Congelar del salario %', S.cfg.sal?.pct || '', 'inputmode="numeric" placeholder="Ej. 10"')}${sel('sv', 'Guardarlo en', S.vaults.map(v => [v.id, v.name + ', de ' + name(v.acc)]), S.cfg.sal?.v)}</div>` : '<p class="s mut">Para ahorrar el vuelto de cada compra, primero creá una cuenta congelada.</p>'}${end('Guardar')}` },
+    async save() { const pct = V('pct') ? Core.num(V('pct')) : 0; if (!(pct >= 0 && pct <= 90)) bad('El porcentaje va de 0 a 90.'); const step = +V('step') || 0, low = V('low') ? need('low') : null; await put('cfg', { ...S.cfg, low, round: step ? { step, v: V('v') } : null, sal: pct ? { pct, v: V('sv') } : null }); return 'Reglas guardadas' } },
+  revision: { html() { const B = Core.balances(S), ids = new Set(S.accs.map(a => a.id)), vs = new Set(S.vaults.map(v => v.id)), rs = [
+      ['Todos los movimientos tienen monto, fecha y cuenta', S.tx.every(t => isFinite(t.amt) && (t.type === 'ajuste' || t.amt > 0) && /^\d{4}-\d\d-\d\d$/.test(t.d) && ids.has(t.acc))],
+      ['Ninguna cuenta congelada está en negativo', S.vaults.every(v => B[v.id] >= 0)], ['Cada préstamo y cada traslado tiene origen y destino', S.loans.every(l => (ids.has(l.src) || vs.has(l.src)) && ids.has(l.dst)) && S.tx.every(t => !['tras', 'cong', 'desc'].includes(t.type) || ids.has(t.to) || vs.has(t.to)) && S.tx.every(t => t.type !== 'pago' || S.loans.some(l => l.id === t.loan))],
+      ['No hay posibles cobros dobles', !dups().length], ['No hay diferencias sin explicar', !S.accs.some(x => loose(x.id))], ['No hay avisos del banco por revisar', !pend.length], ['El reporte está al día', !late()], ['Ninguna cuenta está en negativo', S.accs.every(x => B[x.id] >= 0)]]; const bad = rs.filter(r => !r[1]).length;
+      return `<h2>${bad ? (bad === 1 ? 'Hay una cosa' : 'Hay ' + bad + ' cosas') + ' por atender' : 'Todo en orden'}</h2><div class="box" style="margin:0">${rs.map(r => `<div class="row"><span><b>${r[0]}</b></span><span class="${r[1] ? 'pos' : ''}" style="${r[1] ? '' : 'color:var(--cop)'}">${r[1] ? 'Bien' : 'Revisar'}</span></div>`).join('')}</div><p class="s mut">Revisado: movimientos ${S.tx.length}, préstamos ${S.loans.length}, congeladas ${S.vaults.length}.</p>${end('')}` }, async save() { } },
+  copia: { html: () => `<h2>Copia de seguridad</h2><p class="mut">${LOCAL ? 'Tus datos están solo en este teléfono. Hacé una copia cada semana y guardala en Archivos o en iCloud.' : 'Tus datos ya se guardan solos. Esta copia es un respaldo extra que podés guardar en Archivos.'} No incluye tu contraseña.</p>${dl ? '<button type="button" class="btn alt" id="bkp">Descargar copia</button>' : '<p class="s mut">Para descargar la copia, abrí JARE en el navegador.</p>'}<label>Recuperar desde una copia<input type="file" id="bkfile" accept=".json,application/json"></label><p class="s mut">Solo agrega lo que falte. No borra ni cambia lo que ya tenés.</p>${end('Recuperar')}`,
+    async save() { const f = $('bkfile').files[0]; if (!f) bad('Escogé el archivo de la copia.'); let j; try { j = JSON.parse(await f.text()) } catch { bad('Ese archivo no es una copia de JARE.') } if (j?.app !== 'JARE' || !j.docs || typeof j.docs !== 'object') bad('Ese archivo no es una copia de JARE.');
+      let n = 0; for (const [id, x] of Object.entries(j.docs)) { if (!/^[\w-]{1,80}$/.test(id) || !['vault', 'loan', 'bill', 'mes'].includes(x?.k)) continue; const cur = raw[id];
+        if (!cur) { await put(id, x); n += x.k === 'mes' ? Object.keys(x.tx || {}).length : 1 } else if (x.k === 'mes') { const tx = Object.fromEntries(Object.entries(x.tx || {}).filter(([i]) => !S.known.has(i))), c = Object.keys(tx).length; if (c) { await run(() => col.doc(id).update({ tx })); n += c } } }
+      return n ? 'Recuperé ' + n + (n === 1 ? ' dato' : ' datos') : 'No faltaba nada' } },
+  estado: { html() { const w = oneView(); return `<h2>Estado de cuenta</h2><p class="mut">${esc(oneName())}, ${esc(w.m ? fecha(w.m + '-01', { month: 'long', year: 'numeric' }) : 'todos los movimientos')}</p><div class="box" style="margin:0;background:var(--pan2)">${[['Saldo al empezar', w.before], ['Entró', w.inn], ['Salió', w.out], ['Saldo final', w.end]].map(([t, n]) => `<div class="row"><span>${t}</span><span class="n">${money(n)}</span></div>`).join('')}</div><p class="s mut">${LOCAL ? 'Podés mandarla por correo o WhatsApp. Lleva' : 'Te llega'} una imagen con los movimientos y un archivo para Excel. Para otro mes, cambialo antes en la lista.</p>${end(w.L.length ? (LOCAL ? 'Compartir' : 'Mandarme el correo') : '')}` },
+    async save() { await stateMail(); return LOCAL ? 'Estado de cuenta listo' : 'Te mandé el estado de cuenta' } },
+  budget: { html: () => `<h2>Presupuesto del mes</h2><p class="mut">Dejá en blanco lo que no querés limitar.</p><div class="two">${CATS.map((c, i) => inp('c' + i, esc(c), S.cfg.budget?.[c] || '', 'inputmode="decimal" placeholder="₡0"')).join('')}</div>${end('Guardar')}`,
+    async save() { const budget = {}; CATS.forEach((c, i) => { const v = V('c' + i); if (v) { const n = Core.num(v); if (!(n >= 0)) bad('Revisá el monto de ' + c + '.'); budget[c] = n } }); await put('cfg', { ...S.cfg, budget }); return 'Presupuesto guardado' } },
+  bill: { html(a) { const b = S.bills.find(b => b.id === a); return `<h2>${b ? 'Editar pago' : 'Nuevo pago'}</h2>${inp('note', 'Nombre', b?.name || '', 'maxlength="40" placeholder="Ej. Internet"')}${amtI(b?.amt || '')}${sel('freq', '¿Cada cuánto?', [['mes', 'Cada mes'], ['quin', 'Cada quincena'], ['una', 'Una sola vez']], b?.freq || 'mes')}<div class="two"><div id="wday">${inp('day', '<span id="lday">Día en que vence</span>', b?.day || '', 'inputmode="numeric" placeholder="1 a 31"')}</div><div id="wdate">${inp('date', 'Fecha en que vence', b?.date || '', 'type="date"')}</div>${sel('acc', 'Se paga de', accL(), b?.acc)}${sel('cat', 'Categoría', CATS.map(c => [c, c]), b?.cat || 'Servicios')}${inp('debt', 'Si es deuda, total que debés', b?.debt || '', 'inputmode="decimal" placeholder="Opcional"')}</div>${end('Guardar', b ? '<button type="button" class="btn alt" id="del">Borrar</button>' : '')}` },
+    live() { const k = V('freq'); $('wday').hidden = k === 'una'; $('wdate').hidden = k !== 'una'; $('lday').textContent = k === 'quin' ? 'Primer día, de 1 a 15' : 'Día en que vence' },
+    async save(a) { const b = S.bills.find(b => b.id === a), freq = V('freq'), day = +V('day'), date = V('date'); if (!V('note')) bad('Poné un nombre.'); const amt = need(); if (freq === 'una' ? !date : !(Number.isInteger(day) && day >= 1 && day <= (freq === 'quin' ? 15 : 31))) bad(freq === 'una' ? 'Escogé la fecha.' : freq === 'quin' ? 'El primer día va de 1 a 15. El segundo cae 15 días después.' : 'El día va de 1 a 31.'); await put(a || (dlg.id ||= 'f' + nid()), { k: 'bill', name: V('note'), amt, freq, day: freq === 'una' ? null : day, date: freq === 'una' ? date : null, debt: V('debt') ? need('debt') : null, acc: V('acc'), cat: V('cat'), at: b?.at || (freq === 'una' && date < Core.today() ? new Date(date + 'T12:00').getTime() : Date.now()) }); return 'Pago guardado' },
+    async del(a) { const { id, ...x } = S.bills.find(b => b.id === a); await put(id, { ...x, del: true }); toast('Pago borrado', () => put(id, x)) } },
+  paybill: { html(a) { const o = billList().find(o => o.pid === a), b = o.b; return `<h2>${esc(b.name)}</h2><p class="mut">Vence el ${esc(fecha(o.due))}. Marcalo cuando ya lo pagaste en tu banco.</p>${amtI(b.amt)}<div class="two">${sel('acc', 'Pagado desde', accL(), b.acc)}${inp('d', 'Fecha', Core.today(), 'type="date"')}</div>${end('Ya lo pagué', `<button type="button" class="btn alt" data-f="bill" data-a="${esc(b.id)}">Editar</button>`)}` },
+    async save(a) { const b = billList().find(o => o.pid === a).b, amt = need(), d = needDate(); await putTx({ id: a, type: 'gasto', amt, acc: V('acc'), cat: b.cat, note: b.name, d, at: Date.now() }); return 'Pagado: ' + b.name } },
+  quin: { html() { const L = quinPays(), M = LOCAL || S.cfg.mail; return `<h2>¿Qué tenés que pagar esta quincena?</h2><p class="mut">${esc(quinTxt(quin()))}</p>${L.length ? `<div class="box" style="margin:0;background:var(--pan2)">${L.map(p => `<div class="row"><span><b>${esc(p.n)}</b><small>${p.d < Core.today() ? 'Venció' : 'Vence'} el ${esc(fecha(p.d, { day: 'numeric', month: 'long' }))}</small></span><span class="n">${money(p.x)}</span></div>`).join('')}</div><p>Total: <b class="n">${money(L.reduce((x, p) => x + p.x, 0))}</b></p>` : '<p>Todavía no hay pagos anotados. Agregá luz, internet, alquiler, tarjetas o préstamos.</p>'}<button type="button" class="btn alt" id="addpay">Agregar un pago</button>${L.length && !M ? '<p class="s mut">Para mandarte el correo, primero activá tu Gmail en Inicio.</p>' : ''}${end(L.length ? (LOCAL ? 'Compartir imagen' : M ? 'Mandarme el correo' : 'Listo') : 'No tengo pagos').replace('>Cerrar<', '>Después<')}` },
+    async save() { const L = quinPays(), M = LOCAL || S.cfg.mail, sent = L.length > 0 && !!M; if (sent) await quinMail(L); await run(() => col.doc('cfg').update({ quin: { k: quin().k, at: Date.now(), sent } })); return sent ? (LOCAL ? 'Imagen lista' : 'Te mandé el correo con tus pagos') : 'Listo, quedó anotado' } },
+  sms: { html: () => `<h2>Pegar aviso del banco</h2><label>Copiá el SMS o correo de la compra o el SINPE y pegalo aquí<textarea id="f-txt" rows="5"></textarea></label>${end('Leer')}`,
+    async save() { const t = V('txt'); if (!t) bad('Pegá el mensaje primero.'); const r = Core.sms(t); open('tx', r.type, { amt: r.amt ? String(r.amt) : '', note: r.note }); $('err').textContent = r.usd ? 'El aviso está en dólares. Escribí el monto en colones.' : r.amt ? '' : 'No encontré el monto. Escribilo vos.'; return 'keep' } },
+  tx: { html(a) { const e = S.tx.find(t => t.id === a), t = e || { type: a || 'gasto', d: Core.today(), acc: defAcc(a) || (() => { try { return localStorage.banco_acc } catch { } })() || S.accs[0].id };
+      return `<h2>${e ? 'Editar movimiento' : 'Nuevo movimiento'}</h2>${sel('type', 'Tipo', ['gasto', 'sin', 'sout', 'sal', 'ing', 'tras'].map(k => [k, T[k]]), t.type)}${amtI(e ? e.amt : '')}<div class="two">${sel('acc', '<span id="lacc">Cuenta</span>', accL(), t.acc)}<div id="wto">${sel('to', 'Hacia', accL(), t.to || S.accs.find(x => x.id !== t.acc)?.id)}</div><div id="wcat">${sel('cat', 'Categoría', CATS.map(c => [c, c]), t.cat || 'Comida')}</div></div>${e ? '' : '<div class="chips" id="fav"></div>'}${inp('note', 'Detalle', t.note || '', 'maxlength="80" placeholder="Dónde, de quién o para qué"')}${inp('d', 'Fecha', t.d, 'type="date"')}${end('Guardar')}` },
+    live(ev) { const k = V('type'); if (ev?.target.id === 'f-type' && dlg.f === 'tx' && !S.tx.some(t => t.id === dlg.a)) { const d = defAcc(k); if (d) { $('f-acc').value = d; if (V('to') === d) $('f-to').value = S.accs.find(x => x.id !== d)?.id } } $('wto').hidden = k !== 'tras'; $('wcat').hidden = k !== 'gasto'; $('lacc').textContent = k === 'tras' ? 'Desde' : 'Cuenta'; if ($('fav') && $('fav').dataset.k !== k) { $('fav').dataset.k = k; const g = {}; for (const t of S.tx) if (t.type === k && t.note) (g[t.note.trim().toLowerCase()] ||= []).push(t); $('fav').innerHTML = Object.values(g).filter(x => x.length > 1).sort((x, y) => y.length - x.length).slice(0, 4).map(x => { const t = x.sort((p, q) => q.at - p.at)[0]; return `<button type="button" data-fav="${esc(t.id)}">${esc(t.note)}</button>` }).join('') } },
+    async save(a) { const e = S.tx.find(t => t.id === a), type = V('type'), t = { id: e?.id || (dlg.id ||= nid()), type, amt: need(), acc: V('acc'), to: type === 'tras' ? V('to') : null, cat: type === 'gasto' ? V('cat') : null, note: V('note'), d: needDate(), at: e?.at || Date.now(), ...(e && { m: e.m }) };
+      if (t.to === t.acc) bad('Elegí dos cuentas distintas.'); const L = e ? [] : Core.legs(t, S.loans), hit = L.length === 1 && loose(t.acc)?.amt === L[0][1]; await putTx(t); if (hit) await settle(L); if (e || type === 'gasto') await round(t); if (e || type === 'sal') await payday(t); try { if (type === 'gasto' || type === 'sout') localStorage.banco_acc = t.acc } catch { } return 'Guardado: ' + T[type] + ' de ' + money(t.amt) } },
+  ver: { html(a) { const t = allTx().find(t => t.id === a), own = ['gasto', 'sin', 'sout', 'sal', 'ing', 'tras'].includes(t.type); return `<h2>${esc(t.note || T[t.type])}</h2><p class="n" style="font-size:34px">${money(t.amt)}</p><p>${esc(T[t.type])}, ${esc(fecha(t.d))}</p>${t.type === 'loan' ? '<p class="s mut">Si lo borrás, también se quitan sus pagos.</p>' : ''}${end(own ? 'Editar' : '', '<button type="button" class="btn alt" id="del">Borrar</button>')}` },
+    async save(a) { open('tx', a); return 'keep' },
+    async del(a) { const l = S.loans.find(l => l.id === a), t = S.tx.find(t => t.id === a);
+      if (!vaultOk(l ? { loans: S.loans.filter(x => x !== l) } : { tx: S.tx.filter(x => x !== t) })) bad('No se puede borrar: una cuenta congelada quedaría en negativo.');
+      if (l) { const { id, ...x } = l; await put(id, { ...x, del: true }); toast('Préstamo borrado', () => put(id, x)) }
+      else { await putTx({ ...t, del: true }); await round(t, true); await payday(t, true); toast('Movimiento borrado', async () => { await putTx(t); await round(t); await payday(t) }) } } },
+  cuenta: { html(a) { const B = Core.balances(S), p = phys(a, B); return `<h2>${esc(name(a))}</h2><div class="calc"><p>En el banco real debería haber</p><p class="n" style="font-size:32px">${money(p)}</p><p class="s">${money(B[a])} disponible y ${money(p - B[a])} congelado</p></div>${amtI('', '¿No calza? Escribí el saldo real')}${end('Cuadrar saldo')}` },
+    async save(a) { const r = Core.num(V('amt')); if (isNaN(r)) bad('Escribí el saldo que ves en tu banco.'); const x = Math.round((r - phys(a, Core.balances(S))) * 100) / 100; if (!x) return 'El saldo ya calza'; await putTx({ id: dlg.id ||= nid(), type: 'ajuste', acc: a, amt: x, d: Core.today(), at: Date.now() }); return 'Saldo cuadrado: ' + (x > 0 ? '+' : '') + money(x) } },
+  vault: { html(a) { const v = S.vaults.find(v => v.id === a); return `<h2>${v ? 'Editar congelada' : 'Nueva cuenta congelada'}</h2>${inp('note', 'Nombre', v?.name || '', 'maxlength="30" placeholder="Ej. Emergencias"')}${v ? '' : sel('acc', 'Sale de', accL()) + amtI('', 'Cuánto congelar')}${v?.until > Core.today() ? `<p class="s mut">Congelada hasta el ${esc(fecha(v.until))}. Podés alargar la fecha, no acortarla.</p>` : ''}${inp('until', 'Congelada hasta (opcional)', v?.until || '', 'type="date"')}${inp('goal', 'Meta (opcional)', v?.goal || '', 'inputmode="decimal" placeholder="₡0"')}${end('Guardar')}` },
+    async save(a) { const v = S.vaults.find(v => v.id === a), nm = V('note') || bad('Poné un nombre.'), until = V('until') || null, goal = V('goal') ? need('goal') : null;
+      if (v?.until > Core.today() && !(until >= v.until)) bad('Mientras esté congelada solo podés alargar la fecha.');
+      if (!v && until && until <= Core.today()) bad('La fecha tiene que ser futura.');
+      if (v) { const { id, ...x } = v; await put(id, { ...x, name: nm, until, goal }); return 'Guardada' }
+      const amt = V('amt') ? need() : 0, acc = V('acc'); if (amt > Core.balances(S)[acc]) bad('No hay tanto disponible en ' + name(acc) + '.');
+      const id = dlg.id ||= 'v' + nid(); await put(id, { k: 'vault', name: nm, acc, until, goal, at: Date.now() });
+      if (amt) await putTx({ id: id + '-i', type: 'cong', acc, to: id, amt, note: nm, d: Core.today(), at: Date.now() }); return 'Cuenta congelada creada' } },
+  freeze: { html(a) { const v = S.vaults.find(v => v.id === a); return `<h2>Congelar en ${esc(v.name)}</h2><p>Disponible en ${esc(name(v.acc))}: <b>${money(Core.balances(S)[v.acc])}</b></p>${amtI()}${end('Congelar')}` },
+    async save(a) { const v = S.vaults.find(v => v.id === a), amt = need(); if (amt > Core.balances(S)[v.acc]) bad('No hay tanto disponible.'); await putTx({ id: dlg.id ||= nid(), type: 'cong', acc: v.acc, to: a, amt, note: v.name, d: Core.today(), at: Date.now() }); return money(amt) + ' congelados' } },
+  melt: { html(a) { const v = S.vaults.find(v => v.id === a); return `<h2>Descongelar ${esc(v.name)}</h2><p>Vuelve a ${esc(name(v.acc))}. Hay <b>${money(Core.balances(S)[a])}</b></p>${amtI()}${end('Descongelar')}` },
+    async save(a) { const v = S.vaults.find(v => v.id === a), amt = need(); if (v.until > Core.today()) bad('Todavía está congelada.'); if (amt > Core.balances(S)[a]) bad('No hay tanto en esta cuenta.'); await putTx({ id: dlg.id ||= nid(), type: 'desc', acc: v.acc, to: a, amt, note: v.name, d: Core.today(), at: Date.now() }); return money(amt) + ' disponibles' } },
+  loan: { html(a) { const B = Core.balances(S); return `<h2>Pedirle a tu banco</h2>${inp('note', '¿Para qué?', '', 'maxlength="40" placeholder="Ej. Arreglar la moto"')}${amtI()}<div class="two">${sel('src', 'La plata sale de', [...S.vaults, ...S.accs].map(x => [x.id, x.name + ' (' + money(B[x.id]) + ')']), a)}${sel('acc', 'Y entra a', accL(), S.accs.find(x => x.id !== a)?.id)}${inp('rate', 'Interés anual %', '24', 'inputmode="decimal"')}${inp('n', 'Cuotas mensuales', '6', 'inputmode="numeric"')}</div>${inp('mora', 'Mora: interés anual extra si te atrasás %', '12', 'inputmode="decimal"')}<label class="ck"><input type="checkbox" id="f-auto" checked>Cobrarme la cuota automáticamente</label><div class="calc" id="calc"></div>${end('Pedir préstamo')}` },
+    live() { const a = Core.num(V('amt')), r = V('rate') ? Core.num(V('rate')) : 0, n = +V('n'); if (!(a > 0 && r >= 0 && n >= 1)) { $('calc').textContent = 'Escribí el monto para ver la cuota.'; return } const c = Core.cuota(a, r, n); $('calc').innerHTML = `<p>Pagás ${n} ${n === 1 ? 'cuota' : 'cuotas'} de</p><p class="n" style="font-size:30px">${money(c)}</p><p class="s">Interés aproximado: ${money(Math.max(0, Math.round(c * n - a)))}. Primera cuota: ${esc(fecha(Core.addMonths(Core.today(), 1)))}.</p>` },
+    async save() { const amt = needInt(), src = V('src'), dst = V('acc'), rate = V('rate') ? Core.num(V('rate')) : 0, mora = V('mora') ? Core.num(V('mora')) : 0, n = +V('n');
+      if (src === dst) bad('La plata tiene que salir de un lugar y entrar a otro.'); if (amt > Core.balances(S)[src]) bad('No hay tanto en ' + name(src) + '.'); if (!(rate >= 0 && rate <= 100 && mora >= 0 && mora <= 100)) bad('El interés va de 0 a 100% anual.'); if (!(Number.isInteger(n) && n >= 1 && n <= 60)) bad('Las cuotas van de 1 a 60.');
+      const id = dlg.id ||= 'l' + nid(), from = S.vaults.find(v => v.id === src)?.acc || src; await put(id, { k: 'loan', name: V('note') || 'Préstamo', src, dst, amt, rate, mora, n, cuota: Core.cuota(amt, rate, n), auto: $('f-auto').checked, d: Core.today(), at: Date.now() }); tab = 'pre'; return from !== dst ? `Listo. Pasá ${money(amt)} de ${name(from)} a ${name(dst)} en tu banco real.` : 'Préstamo aprobado: ' + money(amt) } },
+  pay: { html(a) { const l = S.loans.find(l => l.id === a), st = Core.loan(l, S.tx, Core.today()); return `<h2>Pagar ${esc(l.name)}</h2><div class="end"><button type="button" class="btn alt" data-v="${st.next}">Cuota ${money(st.next)}</button><button type="button" class="btn alt" data-v="${st.owed}">Todo ${money(st.owed)}</button></div>${amtI(st.next)}${sel('acc', 'Pagar desde', accL().filter(x => x[0] !== l.src), l.dst)}${end('Pagar')}` },
+    async save(a) { const l = S.loans.find(l => l.id === a), st = Core.loan(l, S.tx, Core.today()), amt = needInt(), acc = V('acc'); if (amt > st.owed) bad('Solo debés ' + money(st.owed) + '.'); if (amt > Core.balances(S)[acc]) bad('No hay tanto disponible en ' + name(acc) + '.');
+      const to = S.vaults.find(v => v.id === l.src)?.acc || l.src; await putTx({ id: dlg.id ||= nid(), type: 'pago', loan: a, acc, amt, note: l.name, d: Core.today(), at: Date.now() }); return to !== acc ? `Pago registrado. Pasá ${money(amt)} de ${name(acc)} a ${name(to)} en tu banco real.` : 'Pago registrado: ' + money(amt) } }
+};
+const defAcc = k => { const b = S.cfg.mail?.banks || {}, by = x => Object.keys(b).find(i => b[i] === x); return (k === 'sin' && by('bn')) || ((k === 'sal' || k === 'tras') && by('bcr')) || null };
+const dayOf = ms => { const d = new Date(ms); return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-') };
+/* Reporte cada 2 horas, de 7 a. m. a 10 p. m. */
+const EVERY = 72e5, SE = 'Sin explicar', hour = t => new Date(t).toLocaleTimeString('es-CR', { hour: 'numeric', minute: '2-digit' });
+const late = () => { const h = new Date().getHours(); return !!S.cfg && h >= 7 && h < 22 && Date.now() - (S.cfg.rep?.at || 0) >= EVERY };
+// Sin reporte vigente, con el dólar incluido, no se puede usar la app
+const fxOk = () => S.cfg.rep?.fx?.d === Core.today();   // el dólar se pide una vez al día
+const must = () => !!S.cfg && openGate && (!S.cfg.rep?.fx || late());
+const loose = acc => S.tx.find(t => t.type === 'ajuste' && t.note === SE && t.acc === acc);
+// Resta de lo "sin explicar" el efecto de movimientos que ya estaban dentro del saldo reportado
+async function settle(legs) {
+  const by = {}; for (const [p, x] of legs) if (S.accs.some(a => a.id === p)) by[p] = (by[p] || 0) + x;
+  for (const acc in by) { const t = loose(acc), amt = Math.round(((t?.amt || 0) - by[acc]) * 100) / 100; if (t || amt) await putTx({ ...(t || { id: nid(), type: 'ajuste', acc, note: SE, d: Core.today(), at: Date.now() }), amt, del: !amt }) }
+}
+const vals = () => Object.fromEntries([...$('form').querySelectorAll('[id^=f-]')].map(e => [e.id.slice(2), e.type === 'checkbox' ? e.checked : e.value]));
+function open(f, a, v) {
+  dlg = { f, a }; $('form').innerHTML = F[f].html(a);
+  for (const k in v || {}) { const e = $('f-' + k); if (e) e.type === 'checkbox' ? e.checked = v[k] : e.value = v[k] }
+  F[f].live?.(); if (!$('dlg').open) $('dlg').showModal(); $('dlg').scrollTop = 0;
+}
+const close = () => $('dlg').close();
+$('dlg').addEventListener('cancel', e => { if (dlg?.f === 'reporte' && must()) e.preventDefault() });
+async function act(fn) {
+  const me = dlg, b = $('ok'), d = $('del'); if (me.busy) return; me.busy = true; $('err').textContent = ''; for (const x of [b, d]) if (x) x.disabled = true;
+  try { const r = await fn(me.a); if (r === 'keep') return; if (dlg === me) close(); if (r) toast(r); render() }
+  catch (e) { if (!e?.say) console.error(e); if (dlg === me) $('err').textContent = e?.say || fail(e) }
+  finally { me.busy = false; for (const x of [b, d]) if (x) x.disabled = false }
+}
+$('form').addEventListener('submit', e => { e.preventDefault(); if (dlg) act(a => F[dlg.f].save(a)) });
+$('form').addEventListener('input', e => F[dlg.f].live?.(e));
+$('dlg').addEventListener('close', () => { dlg = null; $('form').innerHTML = ''; setTimeout(() => { if (dlg || !openGate) return; if (backQ) { backQ = false; open('quin') } else nag() }) });
+$('dlg').addEventListener('click', e => { if (e.target === $('dlg') && !(dlg?.f === 'reporte' && must())) close() });
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
+  if (d.t) { tab = d.t; render(); scrollTo(0, 0) }
+  else if (d.c) { one = d.c; tab = 'cta'; $('aq').value = ''; render(); scrollTo(0, 0) }
+  else if (d.n) open('tx', d.n, { acc: one, to: S.accs.find(x => x.id !== one)?.id });
+  else if (b.id === 'back') { tab = 'inicio'; render(); scrollTo(0, 0) }
+  else if (b.id === 'amail') open('estado');
+  else if (d.f) col ? open(d.f, d.a) : 0;
+  else if ('x' in d) { if (dlg?.f === 'reporte' && must()) lockNow(); else close() }
+  else if (d.v) $('f-amt').value = d.v;
+  else if (b.id === 'del') act(F[dlg.f].del);
+  else if (b.id === 'cfg') open('cfg');
+  else if (d.see) { const i = $(d.see), s = i.type === 'password'; i.type = s ? 'text' : 'password'; b.textContent = s ? 'Ocultar' : 'Mostrar' }
+  else if (d.fav) { const t = S.tx.find(t => t.id === d.fav); if (t) { $('f-note').value = t.note; $('f-acc').value = t.acc; if (t.cat) $('f-cat').value = t.cat; if (!$('f-amt').value) $('f-amt').value = t.amt } }
+  else if (b.id === 'addpay') { open('bill'); backQ = true }
+  else if (b.id === 'lock') lockNow();
+  else if (b.id === 'bkp') { const docs = structuredClone(raw); if (docs.cfg) delete docs.cfg.lock; dl.save({ filename: 'Copia JARE ' + Core.today() + '.json', data: JSON.stringify({ app: 'JARE', v: 1, d: Core.today(), docs }) }).then(() => { $('err').textContent = '' }, () => { $('err').textContent = 'No se descargó la copia.' }) }
+  else if (b.id === 'gcopy') { const u = $('g-user').value.trim(), p = $('g-pass').value; if (!u || !p) $('gerr').textContent = 'Escribí primero el usuario y la contraseña.'; else navigator.clipboard.writeText(u + '\n' + p).then(() => b.textContent = 'Copiado, guardalo ahora', () => $('gerr').textContent = 'No se pudo copiar. Tocá Mostrar y copiala a mano.') }
+  else if (b.id === 'eye') { const h = document.body.classList.toggle('hide'); b.setAttribute('aria-pressed', h); try { localStorage.banco_hide = h ? '1' : '' } catch { } }
+  else if (b.id === 'mailnow') readMail(true);
+  else if (d.auto) { const { id, ...x } = S.loans.find(l => l.id === d.auto); b.disabled = true; put(id, { ...x, auto: !x.auto, autoFrom: Core.today() }).then(() => toast(x.auto ? 'Cobro automático apagado' : 'Cobro automático activado'), e => { b.disabled = false; toast(fail(e)) }) }
+});
+for (const i of ['q', 'fm', 'fa']) $(i).addEventListener('input', renderMov);
+for (const i of ['aq', 'am']) $(i).addEventListener('input', () => renderOne(Core.balances(S)));
+$('csv').onclick = async () => {
+  const c = x => '"' + String(x ?? '').replace(/^([=+@-])/, "'$1").replace(/"/g, '""') + '"';
+  const data = '\ufeff' + [['Fecha', 'Tipo', 'Detalle', 'Categoría', 'Cuenta', 'Otra cuenta', 'Monto'].map(c).join(','), ...allTx().map(t => [t.d, T[t.type], t.note, t.cat, name(t.acc), t.to ? name(t.to) : ''].map(c).join(',') + ',' + (sign(t) < 0 ? -Math.abs(t.amt) : t.amt))].join('\r\n');
+  try { await dl.save({ filename: 'movimientos.csv', data }) } catch { toast('No se descargó el archivo') }
+};
+
+/* ---------- Correo de la quincena ---------- */
+async function pic({ title, sub, big, rows: L, foot }) {
+  const F = '"Hanken Grotesk", system-ui, sans-serif', W = 1080, H = 700 + L.length * 132 + 190, c = document.createElement('canvas'), g = c.getContext('2d');
+  try { await Promise.all([300, 500, 600].map(w => document.fonts.load(w + ' 40px "Hanken Grotesk"'))) } catch { }
+  c.width = W; c.height = H; g.fillStyle = '#0a0b0c'; g.fillRect(0, 0, W, H);
+  const T = (s, x, y, w, z, col, al = 'left', max) => { g.font = w + ' ' + z + 'px ' + F; g.fillStyle = col; g.textAlign = al; while (max && g.measureText(s).width > max && z > 22) g.font = w + ' ' + --z + 'px ' + F; if (max && g.measureText(s).width > max) { while (g.measureText(s + '…').width > max) s = s.slice(0, -1); s += '…' } g.fillText(s, x, y) };
+  const poly = (P, f) => { g.fillStyle = f; g.beginPath(); P.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fill() };
+  // Tarjeta de hielo con el total
+  g.save(); g.beginPath(); g.roundRect(60, 60, 960, 560, 52); g.clip(); g.fillStyle = '#a9d9e6'; g.fillRect(60, 60, 960, 560);
+  poly([[60, 60], [470, 60], [300, 330], [60, 240]], '#e6f6fa'); poly([[470, 60], [830, 60], [660, 280], [300, 330]], '#c9eaf2'); poly([[830, 60], [1020, 60], [1020, 420], [660, 280]], '#b9e1ec'); poly([[300, 330], [660, 280], [760, 620], [180, 620]], '#9bd0df'); poly([[660, 280], [1020, 420], [1020, 620], [760, 620]], '#82bfd0'); g.restore();
+  const logo = document.querySelector('header .logo'); try { await logo.decode(); g.save(); g.beginPath(); g.roundRect(108, 108, 96, 96, 26); g.clip(); g.drawImage(logo, 108, 108, 96, 96); g.restore() } catch { }
+  T(S.cfg.name, 228, 171, 600, 44, '#0d2229', 'left', 720); T(title, 108, 348, 600, 58, '#0d2229', 'left', 860); T(sub, 108, 402, 500, 36, '#0d2229', 'left', 860); T(big, 108, 552, 300, 132, '#0d2229', 'left', 860);
+  L.forEach((p, i) => { const y = 668 + i * 132, late = !!p.warn, line = p.warn || p.sub; g.fillStyle = '#17191b'; g.beginPath(); g.roundRect(60, y, 960, 116, 30); g.fill(); g.fillStyle = late ? '#eab09b' : '#f4f4f6'; g.beginPath(); g.roundRect(76, y + 14, 96, 88, 22); g.fill();
+    T(String(+p.d.slice(8)), 124, y + 60, 600, 44, '#0a0b0c', 'center'); T(fecha(p.d, { month: 'short' }).replace('.', ''), 124, y + 90, 500, 25, '#0a0b0c', 'center'); T(p.amt, 988, p.right ? y + 56 : y + 72, 500, p.right ? 40 : 44, p.col || '#f4f4f6', 'right'); const w = g.measureText(p.amt).width; if (p.right) T(p.right, 988, y + 92, 500, 25, '#a3a6ad', 'right'); T(p.n, 200, line ? y + 56 : y + 72, 500, 40, '#f4f4f6', 'left', 760 - w); if (line) T(line, 200, y + 92, 500, 27, late ? '#eab09b' : '#a3a6ad', 'left', 500) });
+  T(foot, W / 2, H - 82, 500, 34, '#a3a6ad', 'center', 940); return c.toDataURL('image/jpeg', L.length > 12 ? .8 : .9);
+}
+const quinPic = L => pic({ title: 'Pagos de la quincena', sub: quinTxt(quin()), big: money(L.reduce((x, p) => x + p.x, 0)), rows: L.map(p => ({ d: p.d, n: p.n, amt: money(p.x), warn: p.d < Core.today() ? 'Atrasado' : '' })), foot: 'Cuando pagués cada uno, marcalo en ' + S.cfg.name + '.' });
+// Solo a la dirección del dueño, guardada en sus ajustes
+async function mailMe(subject, lines, img, file, extra = []) {
+  const M = S.cfg.mail; if (LOCAL) return window.JARE_LOCAL.share(subject, lines, img, file, extra); const mcp = await window.claude.use('mcp'); if (!M) throw { say: 'Primero activá tu Gmail en Inicio.' }; if (!mcp) throw { say: 'No se pudo compartir.' };
+  try { await mcp.callTool('Gmail', 'send_message', { to: [M.addr], subject, body: lines.join('\n'), htmlBody: `<div style="text-align:center"><img src="cid:att0" width="540" style="max-width:100%;height:auto" alt="${esc(lines.join('. '))}"></div>`, attachments: [{ filename: file, mimeType: 'image/jpeg', inline: true, content: img.split(',')[1] }, ...extra] }, { cache: false }) }
+  catch (e) { console.error(e); throw { say: MAILERR[e?.code]?.replace('leer', 'usar').replace('Tocá Buscar para intentarlo', 'Tocá el botón para intentarlo') || 'No se pudo mandar el correo. Probá otra vez.' } }
+}
+async function quinMail(L) {
+  const q = quinTxt(quin()); await mailMe('Tus pagos de la quincena: ' + q.toLowerCase(), [q, ...L.map(p => fecha(p.d, { day: 'numeric', month: 'long' }) + ': ' + p.n + ', ' + money(p.x)), 'Total: ' + money(L.reduce((x, p) => x + p.x, 0))], await quinPic(L), 'Pagos de la quincena.jpg');
+}
+async function stateMail() {
+  const w = oneView(), per = w.m ? fecha(w.m + '-01', { month: 'long', year: 'numeric' }) : 'todos los movimientos', R = [...w.L].reverse(), top = R.slice(0, 25), cell = x => '"' + String(x ?? '').replace(/^([=+@-])/, "'$1").replace(/"/g, '""') + '"';
+  const img = await pic({ title: oneName(), sub: 'Estado de cuenta, ' + per + '. Entró ' + money(w.inn) + ', salió ' + money(w.out), big: money(w.end), rows: top.map(e => ({ d: e.t.d, n: e.t.note || T[e.t.type], sub: [T[e.t.type], other(e)].filter(Boolean).join(', '), amt: (e.x > 0 ? '+' : e.x < 0 ? '−' : '') + money(Math.abs(e.x)), col: e.x > 0 ? '#9fdcc0' : '#f4f4f6', right: 'Saldo ' + money(e.s) })), foot: R.length > 25 ? 'Aquí van los últimos 25. Los ' + R.length + ' están en el archivo adjunto.' : 'Saldo al empezar: ' + money(w.before) });
+  const csv = '\ufeff' + [['Fecha', 'Detalle', 'Tipo', 'Categoría', 'Otra cuenta', 'Monto', 'Saldo'].map(cell).join(','), ...w.L.map(e => [e.t.d, e.t.note, T[e.t.type], e.t.cat, other(e)].map(cell).join(',') + ',' + e.x + ',' + e.s)].join('\r\n'), u = new TextEncoder().encode(csv); let bin = ''; for (let i = 0; i < u.length; i += 8192) bin += String.fromCharCode(...u.subarray(i, i + 8192));
+  await mailMe('Estado de cuenta: ' + oneName() + ', ' + per, [oneName() + ', ' + per, 'Saldo al empezar: ' + money(w.before), 'Entró: ' + money(w.inn), 'Salió: ' + money(w.out), 'Saldo final: ' + money(w.end)], img, 'Estado de cuenta.jpg', [{ filename: 'Movimientos ' + (w.m || 'todos') + '.csv', mimeType: 'text/csv', content: btoa(bin) }]);
+}
+
+/* ---------- Gmail ---------- */
+let pend = [], mailMsg = '', reading = false, lastRead = 0;
+const say = m => { mailMsg = m; if (tab === 'inicio') render() };
+const payload = r => { let p = r.payload ?? r.structuredContent; if (p === undefined) p = r.content?.find(x => x.type === 'text')?.text; return typeof p === 'string' ? JSON.parse(p) : p || {} };
+const html2text = s => { const d = new DOMParser().parseFromString(s, 'text/html'); d.querySelectorAll('style,script,head').forEach(e => e.remove()); d.querySelectorAll('td,th,p,tr,br,div').forEach(e => e.append(' ')); d.querySelectorAll('br').forEach(e => e.replaceWith(' ')); return d.body.textContent };
+const MAILERR = {};
+async function readMail(force) {
+  const M = S.cfg?.mail; if (LOCAL || !openGate || !M || !M.since || reading || !S.ready || (!force && Date.now() - lastRead < 12e4)) return;
+  reading = true; lastRead = Date.now(); say('Buscando avisos…');
+  try {
+    const mcp = await window.claude.use('mcp'); if (!mcp) { say(''); return }
+    const call = async (tool, input) => payload(await mcp.callTool('Gmail', tool, input, { cache: false }));
+    const byBank = Object.fromEntries(Object.entries(M.banks).filter(x => x[1]).map(([a, b]) => [b, a]));
+    // Un día de margen: Gmail corta por día; la hora exacta se revisa abajo
+    const from = Core.str(Core.day(M.last || (d => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-'))(new Date(M.since))) - 1).replace(/-/g, '/');
+    const query = '(' + Object.keys(byBank).map(b => Core.BANKS[b].q).concat(`(from:${M.addr} subject:JARE)`, M.pay ? `(from:${M.pay} subject:colilla)` : []).join(' OR ') + ') after:' + from;
+    const threads = []; let page;
+    do { const r = await call('search_threads', { query, pageSize: 50, view: 'THREAD_VIEW_MINIMAL', ...(page && { pageToken: page }) }); threads.push(...(r.threads || [])); page = r.nextPageToken } while (page && threads.length < 500);
+    const fresh = m => !S.known.has('g' + m.id) && +m.internalDate >= M.since;
+    const todo = threads.filter(t => (t.messageCount || 0) > (t.messages || []).length || (t.messages || []).some(fresh));
+    const found = [], used = new Set(); let failed = 0;
+    for (const [i, t] of todo.entries()) {
+      if (todo.length > 5) say('Leyendo avisos, ' + (i + 1) + ' de ' + todo.length);
+      let full; try { full = await call('get_thread', { threadId: t.id, messageFormat: 'PLAIN_TEXT' }) } catch (e) { if (MAILERR[e?.code]) throw e; failed++; continue }
+      for (const m of full.messages || []) {
+        const from = String(m.sender || '').toLowerCase(), own = from === M.addr && /^\s*jare\s*$/i.test(m.subject || ''), pay = !!M.pay && from === M.pay && /colilla/i.test(m.subject || '');
+        const bank = Core.bankOf(from), acc = own ? byBank.bn || S.accs[0].id : pay ? byBank.bcr || S.accs[0].id : byBank[bank]; if (!acc || !fresh(m) || /sesi[oó]n|estado de cuenta|dispositivo|comprobaci[oó]n/i.test(m.subject)) continue;
+        try {
+          let body = m.plaintextBody || '';
+          if (!own && body.length < 60) body = html2text((await call('get_message', { messageId: m.id, messageFormat: 'FULL_CONTENT' })).htmlBody || '');
+          let x;
+          if (own) { const r = Core.sms(body); if (!(r.amt > 0) && !r.usd) continue; x = { type: r.type === 'gasto' ? 'sin' : r.type === 'ing' ? 'sin' : r.type, amt: r.amt, note: r.note || 'SINPE', review: r.usd || !/recib|acredit|envi|transfer/i.test(body) } }
+          else x = pay ? Core.salary(m.subject || '', body) : Core.mail(m.subject || '', body);
+          const at = +m.internalDate, dt = new Date(at);
+          if (x.skip) continue;
+          const fx = x.usd > 0 && S.cfg.usd > 0; if (fx) x.amt = Math.round(x.usd * S.cfg.usd);
+          const p = { id: 'g' + m.id, type: x.type, amt: x.amt, acc, to: null, cat: x.type === 'gasto' ? guess(x.note) : null, note: x.note || 'Aviso del banco', d: x.d || [dt.getFullYear(), String(dt.getMonth() + 1).padStart(2, '0'), String(dt.getDate()).padStart(2, '0')].join('-'), at, review: !!x.review };
+          if (x.entity) { const other = Object.keys(byBank).find(b => b !== bank && Core.BANKS[b].entity.test(x.entity)); if (other) { p.type = 'tras'; if (x.type === 'sout') p.to = byBank[other]; else { p.acc = byBank[other]; p.to = acc } } }
+          found.push(p);
+        } catch (e) { if (MAILERR[e?.code]) throw e; failed++ }
+      }
+    }
+    found.sort((a, b) => a.at - b.at);
+    let saved = 0; const ask = [], inside = [];
+    for (const p of found) {
+      // Lo que ya anotaste a mano ese día, con igual monto y cuenta, no se repite
+      const twin = S.tx.find(t => !t.id.startsWith('g') && !used.has(t.id) && t.type === p.type && t.acc === p.acc && t.amt === p.amt && t.d === p.d); if (twin) { used.add(twin.id); continue }
+      const { review, ...t } = p;
+      if (review || M.mode === 'ask') ask.push(p); else { await putTx(t); if (t.type === 'gasto') await round(t); if (t.type === 'sal') await payday(t); saved++; if (t.at < (S.cfg.rep?.at || 0)) inside.push(...Core.legs(t, S.loans)) }
+    }
+    if (inside.length) await settle(inside);
+    pend = ask;
+    const td = Core.today(), last = failed || page ? M.last : ask.reduce((d, p) => p.d < d ? p.d : d, td);
+    if (last !== M.last) await run(() => col.doc('cfg').update({ mail: { last } }));
+    const h = new Date().toLocaleTimeString('es-CR', { hour: 'numeric', minute: '2-digit' });
+    say((saved ? saved + (saved === 1 ? ' movimiento nuevo. ' : ' movimientos nuevos. ') : '') + (failed ? failed + ' avisos no se pudieron leer, se intentará otra vez. ' : '') + 'Revisado a las ' + h);
+  } catch (e) { console.error(e); say(MAILERR[e?.code] || 'No se pudo leer Gmail. Tocá Buscar para probar otra vez.') } finally { reading = false }
+}
+const guess = n => { const k = n.toLowerCase().trim(), t = S.tx.filter(t => t.type === 'gasto' && t.cat && (t.note || '').toLowerCase().trim() === k).sort((a, b) => b.at - a.at)[0]; return t ? t.cat : guess0(n) };
+const guess0 = n => /super|súper|mini|abasteced|pulper|walmart|pali|maxi|automercado|megasuper/i.test(n) ? 'Súper' : /servicentro|gasolin|estacion|uber|didi|parqueo/i.test(n) ? 'Transporte' : /resta|soda|pizza|burger|mcdonald|kfc|cafe|panader/i.test(n) ? 'Comida' : /farmacia|clinica|hospital/i.test(n) ? 'Salud' : 'Otros';
+
+/* ---------- Datos ---------- */
+try { if (localStorage.banco_hide) { document.body.classList.add('hide'); $('eye').setAttribute('aria-pressed', 'true') } } catch { }
+const nag = () => { if (!S.ready || !col || !openGate) return; if (must()) { if (dlg?.f !== 'reporte') open('reporte'); return } if (dlg || backQ || S.cfg.quin?.k === quin().k) return; let seen; try { seen = localStorage.banco_quin } catch { } seen ||= askedQ; if (seen === Core.today()) return; askedQ = Core.today(); try { localStorage.banco_quin = askedQ } catch { } open('quin') };
+let askedQ = '', backQ = false;
+setInterval(() => { if (S.ready && S.cfg && tab === 'inicio' && !document.hidden) render(); if (!dlg) nag() }, 6e4);
+let charging = false;
+async function charge() {
+  if (charging || !S.cfg) return; charging = true;
+  try { const L = Core.autopay(S, Core.today(), S.known); for (const t of L) await putTx(t); if (L.length) toast(L.length === 1 ? 'Tu banco cobró una cuota de ' + money(L[0].amt) : 'Tu banco cobró ' + L.length + ' cuotas') }
+  catch (e) { console.error(e); toast('No se pudo registrar un cobro automático') } finally { charging = false }
+}
+let raw = {};
+function take(snap) {
+  raw = Object.fromEntries(snap.docs.map(d => [d.id, d.data()]));
+  const n = { cfg: null, vaults: [], loans: [], bills: [], tx: [], months: new Set(), known: new Set() };
+  for (const d of snap.docs) { const x = d.data();
+    if (x.k === 'cfg') n.cfg = x;
+    else if (x.k === 'vault') n.vaults.push({ ...x, id: d.id });
+    else if (x.k === 'loan') { if (!x.del) n.loans.push({ ...x, id: d.id }) }
+    else if (x.k === 'bill') { if (!x.del) n.bills.push({ ...x, id: d.id }) }
+    else if (x.k === 'mes') { n.months.add(d.id); for (const id in x.tx) { n.known.add(id); if (!x.tx[id].del) n.tx.push({ ...x.tx[id], id, m: d.id }) } }
+  }
+  n.vaults.sort((a, b) => a.at - b.at); Object.assign(S, n, { accs: n.cfg?.accs || [] });
+  if (!snap.metadata.fromCache) S.ready = true;
+}
+async function start(d = {}) {
+  if (d.tab && d.tab !== 'cta') tab = d.tab;
+  const note = m => { $('note').textContent = m; $('note').hidden = !m };
+  const tm = setTimeout(() => note('Está tardando en conectar. Lo que ves puede no estar al día.'), 10000);
+  const db = await window.claude?.use?.('db'), user = await window.claude?.use?.('user'), uid = await user?.id();
+  if (!db || !uid) { clearTimeout(tm); note('No se pudo abrir tu banco. Cerrá la app y abrila otra vez.'); return }
+  window.claude.use('downloads').then(x => { dl = x; $('csv').hidden = !x });
+  let first = true;
+  const c = db.collection('data/users/' + uid);
+  c.onSnapshot(s => {
+    take(s); if (S.ready) { col = c; clearTimeout(tm); note('') }
+    $('saved').textContent = s.metadata.hasPendingWrites ? 'Guardando…' : s.metadata.fromCache ? 'Conectando…' : LOCAL ? 'Guardado en este teléfono' : 'Todo guardado en tu cuenta';
+    render();
+    if (first && S.ready) { first = false; if (d.dlg && F[d.dlg.f]) resume = d.dlg }
+    if (!s.metadata.fromCache && !s.metadata.hasPendingWrites) charge();
+  }, e => { console.error(e); clearTimeout(tm); col = null; note('Se perdió la conexión con tu banco. Cerrá y abrí la página.') });
+  let day = Core.today();
+  document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); else { if (hiddenAt && Date.now() - hiddenAt > 3e5) lockNow(); if (openGate) { nag(); readMail() } } if (!document.hidden && day !== Core.today() && S.ready) { day = Core.today(); render(); charge() } });
+}
+hot?.snapshot(() => ({ tab, dlg: dlg && { f: dlg.f, a: dlg.a, v: vals() } }));
+hot?.ready ? hot.ready(start) : start(hot?.data ?? {});
+}
