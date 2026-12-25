@@ -1,0 +1,25 @@
+// Banco JARE: lee solo los avisos de tus bancos en tu Gmail. No manda, no borra ni cambia correos.
+var CLAVE = '@CLAVE@';
+var DE = @DE@;
+function salida(x) { return ContentService.createTextOutput(JSON.stringify(x)).setMimeType(ContentService.MimeType.JSON); }
+function doGet() { return ContentService.createTextOutput('El lector de Banco JARE funciona.'); }
+function limpio(h) {
+  return h.replace(/<(style|script|head|title)[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;|&#160;/gi, ' ').replace(/\s+/g, ' ').trim().slice(0, 6000);
+}
+function doPost(e) {
+  try {
+    var p = JSON.parse(e.postData.contents);
+    if (p.k !== CLAVE) return salida({ error: 'clave' });
+    var desde = Math.max(Number(p.desde) || 0, Date.now() - 62 * 864e5), o = Math.max(0, Number(p.o) || 0), L = [];
+    var hilos = GmailApp.search('{' + DE.map(function (d) { return 'from:' + d; }).join(' ') + '} after:' + Math.floor(desde / 1000), o, 20);
+    hilos.forEach(function (h) {
+      h.getMessages().forEach(function (m) {
+        var de = m.getFrom().toLowerCase().replace(/^.*<([^>]+)>.*$/, '$1').trim(), t = m.getDate().getTime();
+        if (DE.indexOf(de) < 0 || t < desde) return;
+        L.push({ id: m.getId(), t: t, de: de, a: m.getSubject(), x: limpio(m.getBody()) });
+      });
+    });
+    return salida({ L: L, sigue: hilos.length === 20 ? o + 20 : null });
+  } catch (x) { return salida({ error: String(x).slice(0, 200) }); }
+}
