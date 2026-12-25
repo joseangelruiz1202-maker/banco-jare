@@ -76,14 +76,23 @@ const Core = {
     let r = 0, ea = 0; if (extra > 0) { let a = 0, b = 1; for (let k = 0; k < 90; k++) { r = (a + b) / 2; saldo(r) > 0 ? b = r : a = r } a = 0; b = 1; while (D.reduce((s, x, k) => s + c(k) * (1 + b) ** (-x / 365), 0) > amt && b < 1e6) b *= 2; for (let k = 0; k < 90; k++) { ea = (a + b) / 2; D.reduce((s, x, k) => s + c(k) * (1 + ea) ** (-x / 365), 0) > amt ? a = ea : b = ea } }
     return { tot, cuota, ult, F, r, ea: ea * 100 };
   },
-  // Cómo va un préstamo: cada abono paga primero el interés de los días corridos y luego el capital
+  // Cómo va un préstamo: cada abono paga primero la mora, luego el interés de los días corridos y luego el capital.
+  // La mora (p.mora, puntos anuales extra) corre por día desde el día siguiente al vencimiento, solo sobre el capital atrasado
   prEstado(p, abonos, asOf) {
-    const A = [...abonos].sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.at - b.at).filter(t => t.d <= asOf), c2 = x => Math.round(x * 100) / 100, L = []; let bal = p.amt, i = 0, last = Core.day(p.d), paid = 0, ip = 0;
-    for (const t of A) { const x = Math.max(last, Core.day(t.d)); i += bal * p.r * (x - last); last = x; const antes = Math.ceil(bal + i - .01), fin = bal + i - t.amt < .5, z = fin ? Math.max(0, t.amt - bal) : Math.min(t.amt, i); i -= z; bal -= t.amt - z; ip += z; paid += t.amt; if (fin) { bal = 0; i = 0 } L.push({ id: t.id, d: t.d, at: t.at, amt: t.amt, int: c2(z), cap: c2(t.amt - z), antes, queda: Math.max(0, Math.ceil(bal + i - .01)) }) }
-    i += bal * p.r * Math.max(0, Core.day(asOf) - last); const owed = bal + i < .5 ? 0 : Math.ceil(bal + i - .01), F = Core.prFechas(p.f1, p.freq, p.n), due = k => k >= p.n ? p.tot : p.cuota * k;
-    let cov = 0; while (cov < p.n && paid >= due(cov + 1) - .01) cov++;
-    const venc = F.filter(x => x <= asOf).length, atr = owed ? F.slice(cov).filter(x => x < asOf).length : 0, exig = owed ? Math.min(owed, c2(Math.max(0, due(venc) - paid))) : 0, prox = owed ? F[Math.min(cov, p.n - 1)] : null, monto = owed ? (cov >= p.n - 1 ? owed : Math.min(owed, c2(due(cov + 1) - paid))) : 0;
-    return { owed, bal: c2(bal), int: c2(i), paid: c2(paid), ip: c2(ip), cov, atr, exig, prox, monto, dias: atr ? Core.day(asOf) - Core.day(F[cov]) : 0, L, F };
+    const A = [...abonos].sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.at - b.at).filter(t => t.d <= asOf), c2 = x => Math.round(x * 100) / 100, L = [], F = Core.prFechas(p.f1, p.freq, p.n), FD = F.map(x => Core.day(x)), m = (p.mora || 0) / 36500, due = k => k >= p.n ? p.tot : p.cuota * k;
+    const B = []; { let b = p.amt, i = 0, q = Core.day(p.d); FD.forEach((x, k) => { i += b * p.r * (x - q); q = x; const c = due(k + 1) - due(k), z = Math.min(c, i); i -= z; b = Math.max(0, b - c + z); B.push(k === p.n - 1 ? 0 : b) }) }
+    let bal = p.amt, i = 0, mo = 0, last = Core.day(p.d), paid = 0, ip = 0, mp = 0, cov = 0;
+    const capM = x => { let k = -1; while (k + 1 < p.n && FD[k + 1] < x) k++; return k >= 0 && cov <= k ? Math.max(0, bal - B[k]) : 0 };
+    const run = x => { while (last < x) { let e = x; for (const f of FD) if (f > last && f < e) e = f; i += bal * p.r * (e - last); mo += capM(last + 1) * m * (e - last); last = e } };
+    for (const t of A) {
+      run(Core.day(t.d)); const antes = Math.ceil(bal + i + mo - .01), fin = bal + i + mo - t.amt < .5, zm = Math.min(t.amt, mo), z = fin ? Math.max(0, t.amt - zm - bal) : Math.min(t.amt - zm, i);
+      mo -= zm; i -= z; bal -= t.amt - zm - z; ip += z; mp += zm; paid += t.amt; if (fin) { bal = 0; i = 0; mo = 0 }
+      while (cov < p.n && paid - mp >= due(cov + 1) - .01) cov++;
+      L.push({ id: t.id, d: t.d, at: t.at, amt: t.amt, mor: c2(zm), int: c2(z), cap: c2(t.amt - zm - z), antes, queda: Math.max(0, Math.ceil(bal + i + mo - .01)) });
+    }
+    const hoy = Core.day(asOf); run(hoy); const owed = bal + i + mo < .5 ? 0 : Math.ceil(bal + i + mo - .01), pc = paid - mp;
+    const venc = F.filter(x => x <= asOf).length, atr = owed ? F.slice(cov).filter(x => x < asOf).length : 0, exig = owed && due(venc) - pc > .01 ? Math.min(owed, venc === p.n ? owed : Math.ceil(due(venc) - pc + mo - .01)) : 0, prox = owed ? F[Math.min(cov, p.n - 1)] : null, monto = owed ? (cov >= p.n - 1 ? owed : Math.min(owed, Math.ceil(due(cov + 1) - pc + mo - .01))) : 0, cm = owed ? capM(hoy + 1) : 0;
+    return { owed, bal: c2(bal), int: c2(i), mor: c2(mo), paid: c2(paid), ip: c2(ip), mp: c2(mp), cov, atr, exig, prox, monto, dia: c2(bal * p.r + cm * m), dias: atr ? hoy - FD[cov] : 0, L, F };
   },
   // Cobros automáticos pendientes hasta hoy
   autopay(s, today, known) {
