@@ -1,4 +1,5 @@
 // Guarda todo en este teléfono, sin servidor
+window.JARE_V = 9;
 {
 const KEY = 'jare:', subs = [], merge = (a, b) => { for (const k in b) a[k] = b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object' ? merge(a[k], b[k]) : b[k]; return a };
 const read = id => { const s = localStorage.getItem(KEY + id); return s ? JSON.parse(s) : undefined };
@@ -13,5 +14,5 @@ const api = { db: { collection: () => ({ doc, onSnapshot: f => { subs.push(f); s
 window.claude = { use: async n => api[n] ?? null };
 window.JARE_LOCAL = { share: (title, lines, img, name, extra) => give([file(img.split(',')[1], name, 'image/jpeg'), ...extra.map(x => file(x.content, x.filename, x.mimeType))], title) };
 addEventListener('storage', tell); navigator.storage?.persist?.();
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => { });
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => { });
 }
