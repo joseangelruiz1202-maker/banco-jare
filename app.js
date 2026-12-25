@@ -412,12 +412,12 @@ Object.assign(F, {
 
 /* ---------- Versión nueva: se instala solo si la persona quiere ---------- */
 // 131 se muestra 13.1 y 140 se muestra 14
-const verTxt = v => v > 100 ? String(v / 10) : String(v);
+const verTxt = v => v === window.JARE_V ? window.JARE_T : upd?.v === v && upd.t ? upd.t : String(v / 10);
 let upd = null; const VER = window.JARE_V || 0, updLater = () => { try { return localStorage.banco_upd } catch { } };
 async function lookUpd() {
   if (!LOCAL || !window.caches || !VER) return;
   try { const n = Math.max(0, ...(await caches.keys()).map(k => +(/^jare-(\d+)$/.exec(k)?.[1] || 0))); if (n <= VER) return; const c = await caches.open('jare-' + n); if (!await c.match('lista')) return;
-    const nov = await (await c.match('novedades.json'))?.json().catch(() => null); if (upd?.v === n) return; upd = { v: n, n: nov?.n || [] }; if (openGate) { if (tab === 'inicio') render(); if (!dlg) nag() } } catch { }
+    const nov = await (await c.match('novedades.json'))?.json().catch(() => null); if (upd?.v === n) return; upd = { v: n, n: nov?.n || [], t: nov?.t }; if (openGate) { if (tab === 'inicio') render(); if (!dlg) nag() } } catch { }
 }
 async function checkUpd() { try { const g = await navigator.serviceWorker?.getRegistration(); await g?.update(); const w = g?.installing; if (w) w.addEventListener('statechange', () => { if (w.state === 'activated') lookUpd() }) } catch { } await lookUpd() }
 if (LOCAL) { setTimeout(checkUpd, 4000); setInterval(checkUpd, 36e5); document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpd() }) }
