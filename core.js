@@ -92,21 +92,32 @@ const Core = {
     }
     const hoy = Core.day(asOf); run(hoy); const owed = bal + i + mo < .5 ? 0 : Math.ceil(bal + i + mo - .01), pc = paid - mp;
     const venc = F.filter(x => x <= asOf).length, atr = owed ? F.slice(cov).filter(x => x < asOf).length : 0, exig = owed && due(venc) - pc > .01 ? Math.min(owed, venc === p.n ? owed : Math.ceil(due(venc) - pc + mo - .01)) : 0, prox = owed ? F[Math.min(cov, p.n - 1)] : null, monto = owed ? (cov >= p.n - 1 ? owed : Math.min(owed, Math.ceil(due(cov + 1) - pc + mo - .01))) : 0, cm = owed ? capM(hoy + 1) : 0;
+    // Cerrado por un arreglo o dado por perdido: ya no se cobra por aquí
+    if (p.cer && asOf >= p.cer) return { owed: 0, bal: 0, int: 0, mor: 0, paid: c2(paid), ip: c2(ip), mp: c2(mp), cov, atr: 0, exig: 0, prox: null, monto: 0, dia: 0, dias: 0, L, F, cer: true, cap: c2(bal), deuda: owed };
     return { owed, bal: c2(bal), int: c2(i), mor: c2(mo), paid: c2(paid), ip: c2(ip), mp: c2(mp), cov, atr, exig, prox, monto, dia: c2(bal * p.r + cm * m), dias: atr ? hoy - FD[cov] : 0, L, F };
+  },
+  // Quién abona: la cédula en el detalle es segura; el nombre solo sirve para preguntar
+  quienAbona(txt, C) {
+    const t = txt.replace(/[*|]/g, ' ').replace(/\s+/g, ' '), nz = x => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), det = [...t.matchAll(/(?:motivo|descripci[oó]n|detalle|concepto|raz[oó]n)\s*(?:abono)?\s*:?\s*(.+?)(?= Esta transacci| Para m[aá]s| Importante| Fecha | Monto |$)/gi)].map(m => m[1]).join(' ; ') || t;
+    const N = [...det.matchAll(/(?<!\d)([1-9])[- ]?(\d{4})[- ]?(\d{4})(?!\d)|(?<!\d)(\d{11,12})(?!\d)/g)].map(m => m[4] || m[1] + m[2] + m[3]), z = C.map(c => ({ ...c, c9: c.ced }));
+    const a = z.filter(c => N.includes(c.ced)); if (a.length === 1) return { id: a[0].id, ced: true };
+    const w = new Set(nz(t).split(/[^a-zñ]+/)), b = z.filter(c => { const n = nz(c.nom).split(/\s+/)[0], p = nz(c.ape).split(/\s+/); return n && p.length && w.has(n) && p.slice(0, 2).every(x => w.has(x)) }); return b.length === 1 ? { id: b[0].id, ced: false } : null;
   },
   // Días de atraso con que pagó cada cuota: 0 = a tiempo. open = todavía la debe
   prDemoras(p, abonos, asOf) {
+    const cer = p.cer && p.cer <= asOf; if (cer) asOf = p.cer;
     const e = Core.prEstado(p, abonos, asOf), D = []; let c = 0; const H = e.L.map(l => ({ d: l.d, c: c += l.amt - l.mor, fin: !l.queda }));
-    for (let k = 0; k < p.n; k++) { const due = k === p.n - 1 ? p.tot : p.cuota * (k + 1), h = H.find(h => h.c >= due - .01 || h.fin), v = Core.day(e.F[k]); if (h) { const x = Math.max(0, Core.day(h.d) - v); if (x > 1) h.tarde = true; if (x || !h.tarde) D.push({ x, open: false }) } else if (e.F[k] < asOf) D.push({ x: Core.day(asOf) - v, open: true }) }
+    for (let k = 0; k < p.n; k++) { const due = k === p.n - 1 ? p.tot : p.cuota * (k + 1), h = H.find(h => h.c >= due - .01 || h.fin), v = Core.day(e.F[k]); if (h) { const x = Math.max(0, Core.day(h.d) - v); if (x > 1) h.tarde = true; if (x || !h.tarde) D.push({ x, open: false }) } else if (e.F[k] < asOf) D.push({ x: Core.day(asOf) - v, open: !cer }) }
     return D;
   },
   // Calificación con el historial propio: P = [{p, abonos}]. lim0 = límite para quien no tiene historial
   califica(P, asOf, lim0) {
     const D = P.flatMap(q => Core.prDemoras(q.p, q.abonos, asOf)), n = D.length, at = Math.max(0, ...D.filter(d => d.open).map(d => d.x)), peor = Math.max(0, ...D.map(d => d.x)), bien = D.filter(d => d.x <= 1).length, prom = n ? Math.round(D.reduce((a, d) => a + d.x, 0) / n) : 0;
-    const val = x => x <= 1 ? 1 : x <= 7 ? .7 : x <= 15 ? .4 : x <= 30 ? .15 : 0, pts = n ? Math.round(100 * D.reduce((a, d) => a + val(d.x), 0) / n) : 0, E = P.map(q => ({ p: q.p, e: Core.prEstado(q.p, q.abonos, asOf) })), top = Math.max(0, ...E.filter(x => !x.e.owed).map(x => x.p.amt)), debe = E.reduce((a, x) => a + x.e.owed, 0);
-    let k = at > 1 ? 'm' : n < 2 && !at ? 'n' : pts < 45 ? 'r' : pts < 70 ? 'c' : pts >= 90 && top ? 'e' : 'b';
+    const val = x => x <= 1 ? 1 : x <= 7 ? .7 : x <= 15 ? .4 : x <= 30 ? .15 : 0, pts = n ? Math.round(100 * D.reduce((a, d) => a + val(d.x), 0) / n) : 0, rotas = P.reduce((a, q) => a + (q.rotas || 0), 0), inc = P.some(q => q.p.inc), E = P.map(q => ({ p: q.p, e: Core.prEstado(q.p, q.abonos, asOf) })), top = Math.max(0, ...E.filter(x => !x.e.owed && !x.p.cer && !x.p.arr).map(x => x.p.amt)), debe = E.reduce((a, x) => a + x.e.owed, 0);
+    const pf = Math.max(0, pts - 10 * rotas);
+    let k = at > 1 ? 'm' : inc ? 'r' : n < 2 && !at ? 'n' : pf < 45 ? 'r' : pf < 70 ? 'c' : pf >= 90 && top ? 'e' : 'b';
     const lim = k === 'r' || k === 'm' || at ? 0 : k === 'n' ? lim0 : k === 'c' ? Math.min(lim0, top ? top / 2 : lim0) : Math.max(lim0, top * (k === 'e' ? 1.5 : 1.2));
-    return { k, n, pts, at, peor, bien, prom, top, debe, lim: Math.floor(lim / 1000) * 1000, disp: Math.max(0, Math.floor((lim - debe) / 1000) * 1000) };
+    return { k, n, pts: pf, rotas, inc, at, peor, bien, prom, top, debe, lim: Math.floor(lim / 1000) * 1000, disp: Math.max(0, Math.floor((lim - debe) / 1000) * 1000) };
   },
   // Cobros automáticos pendientes hasta hoy
   autopay(s, today, known) {
@@ -164,7 +175,7 @@ const Core = {
     const self = !!own && words(dest) === own, usd = /Monto[^.]{0,20}(\$|USD|d[oó]lar)/i.test(one);
     const fin = r => amt > 0 && !usd && d ? r : { ...r, amt: NaN, review: true };
     if (/debitado de su cuenta/i.test(one)) { const why = get(/Motivo: ?(.+?) Esta transacci/i); return fin({ type: 'sout', amt, d, note: tidy(dest + (why && !/^transferencia sinpe$/i.test(why) ? ', ' + why : '')), entity: self ? ent : null }) }
-    if (/acreditado en su cuenta/i.test(one)) return fin({ type: /sinpe m/i.test(one) ? 'sin' : 'ing', amt, d, note: self ? 'Desde ' + ent : tidy(get(/(?:Nombre cliente origen|Descripci[oó]n): ?(.+?) (?:Entidad|Monto|Esta transacci)/i)) || 'Transferencia recibida', entity: self ? ent : null });
+    if (/acreditado en su cuenta/i.test(one)) return fin({ type: /sinpe m/i.test(one) ? 'sin' : 'ing', amt, d, note: self ? 'Desde ' + ent : tidy((dest && !/^transferencia/i.test(dest) ? dest + ', ' : '') + get(/(?:Nombre cliente origen|Descripci[oó]n): ?(.+?) (?:Entidad|Monto|Esta transacci)/i)) || 'Transferencia recibida', entity: self ? ent : null });
     if (/transferencia entre cuentas/i.test(one)) return fin({ type: 'sout', amt, d, note: get(/Cuenta destino ?CR\d{20} ?(.+?) Monto debitado/i) || 'Transferencia BCR' });
     if (/dep[oó]sito a su cuenta/i.test(one)) { const x = Core.num(one.match(/Monto[^\d]{0,25}([\d.,]+)/i)?.[1]); return x > 0 && d ? { type: 'ing', amt: x, d, note: 'Depósito en punto Tucán' } : { type: 'ing', amt: NaN, d, note: 'Depósito en punto Tucán', review: true } }
     return { review: true, type: 'gasto', amt: NaN, d, note: tidy(subject) };
