@@ -127,10 +127,10 @@ const byDay = L => { const g = []; for (const t of L) g.at(-1)?.d === t.d ? g.at
 
 function render() {
   const shut = !!S.cfg && !openGate; $('gate').hidden = !shut;
-  if (shut) { drawGate(); for (const v of ['v-inicio', 'v-menu', 'v-mov', 'v-cta', 'v-plan', 'v-pre', 'v-con', 'cfg', 'outb', 'askb']) $(v).hidden = true; $('hi').textContent = ''; $('foto').hidden = true; document.querySelector('header .logo').hidden = false; document.querySelector('nav').hidden = true; $('bank').textContent = S.cfg.name; return }
+  if (shut) { drawGate(); for (const v of ['v-inicio', 'v-graf', 'v-menu', 'v-mov', 'v-cta', 'v-plan', 'v-pre', 'v-con', 'cfg', 'outb', 'askb']) $(v).hidden = true; $('hi').textContent = ''; $('foto').hidden = true; document.querySelector('header .logo').hidden = false; document.querySelector('nav').hidden = true; $('bank').textContent = S.cfg.name; return }
   $('v-inicio').hidden = false;
-  for (const v of ['inicio', 'menu', 'mov', 'cta', 'plan', 'pre', 'con']) $('v-' + v).hidden = v !== tab || (!S.cfg && v !== 'inicio');
-  document.querySelectorAll('nav button').forEach(b => b.dataset.t === (tab === 'cta' ? 'inicio' : tab === 'con' ? 'menu' : tab) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  for (const v of ['inicio', 'graf', 'menu', 'mov', 'cta', 'plan', 'pre', 'con']) $('v-' + v).hidden = v !== tab || (!S.cfg && v !== 'inicio');
+  document.querySelectorAll('nav button').forEach(b => b.dataset.t === (tab === 'cta' ? 'inicio' : tab === 'con' || tab === 'pre' ? 'menu' : tab) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   document.querySelector('nav').hidden = !S.cfg; $('cfg').hidden = $('outb').hidden = $('askb').hidden = !S.cfg;
   $('setup').hidden = !(S.ready && !S.cfg); $('home').hidden = !S.cfg;
   if (!S.cfg) return;
@@ -160,6 +160,7 @@ function render() {
   }
   if (dlg?.f === 'reporte') F.reporte.live();
   if (tab === 'mov') renderMov();
+  if (tab === 'graf') renderGraf();
   if (tab === 'plan') renderPlan(B, L);
   if (tab === 'cta') renderOne(B);
   if (tab === 'pre') $('loans').innerHTML = L.sort((a, b) => (!a.st.owed - !b.st.owed) || b.l.at - a.l.at).map(({ l, st }) => st.owed ? `<article class="card l"><h3>${esc(l.name)}</h3><div class="n">${money(st.owed)}</div><p class="s">Para cancelarlo hoy. ${money(Math.round(st.bal))} de capital y ${money(st.owed - Math.round(st.bal))} de interés.</p>
@@ -462,6 +463,75 @@ Object.assign(F, {
     async save() { const t = V('tel').replace(/\D/g, '').replace(/^506(?=\d{8}$)/, ''), I = {}; if (t && !/^[2-9]\d{7}$/.test(t)) bad('El número de SINPE lleva 8 números.'); S.accs.forEach((a, i) => { const x = V('ib' + i).toUpperCase().replace(/[\s-]/g, ''); if (!x) return; if (!ibOk(x)) bad('El IBAN de ' + a.name + ' no es válido. Copialo de la app de tu banco.'); I[a.id] = x }); localStorage.banco_iban = JSON.stringify(I); if (t !== (S.cfg.tel || '')) await put('cfg', { ...S.cfg, tel: t || null }); open('recibir'); return 'keep' } }
 });
 const cobTxt = c => 'Hola, ' + c.name + '. Me podés pagar ' + money(c.amt).replace(/\u202f/g, ' ') + (c.note ? ' (' + c.note + ')' : '') + ' por SINPE Móvil al ' + tel(S.cfg.tel || '') + '. ¡Gracias!';
+/* ---------- Gráficos ---------- */
+const CIN = '#338ced', COUT = '#e76624', CCAT = { Comida: '#338ced', 'Súper': '#e76624', Transporte: '#00a888', Casa: '#d28e05', Servicios: '#e24d8b', Salud: '#0aac23', Ropa: '#9887ef', Ocio: '#eb6263', Deudas: '#c3cbe0', Otros: '#7f8db3' };
+const KIN = ['sin', 'ing', 'sal'], KOUT = ['gasto', 'sout'], PERS = [['7', '7 días'], ['q', 'Quincena'], ['m', 'Mes'], ['6', '6 meses'], ['a', 'Año']];
+let gPer = 'm'; try { gPer = localStorage.banco_per || 'm' } catch { }
+const corto = n => { const a = Math.abs(n), f = (x, d) => x.toLocaleString('es-CR', { maximumFractionDigits: d }).replace(/[\s\u00a0\u202f]/g, ' '); return (n < 0 ? '−' : '') + (a >= 1e6 ? f(a / 1e6, 1) + ' M' : a >= 1e3 ? f(a / 1e3, a < 1e4 ? 1 : 0) + ' mil' : f(a, 0)) };
+const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
+// Tramos del periodo y el periodo anterior del mismo largo
+function gRange() {
+  const td = Core.today(), dn = Core.day(td), mm = td.slice(0, 7), B = [], sh = d => fecha(d, { day: 'numeric', month: 'short' }).replace('.', '');
+  let from, prev;
+  if (gPer === '7' || gPer === 'q') { from = gPer === '7' ? Core.str(dn - 6) : quin().from; for (let k = Core.day(from); k <= dn; k++) B.push({ a: Core.str(k), b: Core.str(k), n: gPer === '7' ? fecha(Core.str(k), { weekday: 'short' }).replace('.', '') : String(+Core.str(k).slice(8)), l: fecha(Core.str(k), { weekday: 'long', day: 'numeric', month: 'long' }) }) }
+  else if (gPer === 'm') { from = mm + '-01'; const last = +td.slice(8); for (let k = 1; k <= last; k += 7) { const a = mm + '-' + String(k).padStart(2, '0'), b = mm + '-' + String(Math.min(k + 6, last)).padStart(2, '0'); B.push({ a, b, n: +a.slice(8) + (a === b ? '' : '-' + +b.slice(8)), l: 'Del ' + sh(a) + ' al ' + sh(b) }) } }
+  else { const n = gPer === '6' ? 6 : +td.slice(5, 7); for (let k = n - 1; k >= 0; k--) { const m = Core.addMonths(mm + '-01', -k).slice(0, 7); B.push({ a: m + '-01', b: m + '-31', n: fecha(m + '-01', { month: 'short' }).replace('.', ''), l: fecha(m + '-01', { month: 'long', year: 'numeric' }) }) } from = B[0].a }
+  const len = dn - Core.day(from) + 1;
+  if (gPer === 'm') { const p = Core.addMonths(from, -1); prev = [p, p.slice(0, 7) + '-' + td.slice(8)] } else prev = [Core.str(Core.day(from) - len), Core.str(Core.day(from) - 1)];
+  return { from, to: td, B, prev, len };
+}
+const inR = (a, b) => S.tx.filter(t => t.d >= a && t.d <= b);
+const ticks = mx => { const p = 10 ** Math.floor(Math.log10(mx || 1)), st = [1, 2, 2.5, 5, 10].map(x => x * p / 2).find(x => mx / x <= 4) || p * 5, o = []; for (let v = 0; v <= mx + st * .999; v += st) o.push(v); return o };
+const bar4 = (x, y, w, h) => { const q = Math.min(4, h, w / 2); return `M${x} ${y + h}V${y + q}Q${x} ${y} ${x + q} ${y}H${x + w - q}Q${x + w} ${y} ${x + w} ${y + q}V${y + h}Z` };
+function gBars(B, D) {
+  const W = 360, H = 210, L = 54, bt = H - 22, tk = ticks(Math.max(...D.flat())), mx = tk.at(-1) || 1, y = v => bt - v / mx * (bt - 10), sl = (W - L) / B.length, w = Math.min(18, (sl - 6) / 2 - 1), ev = Math.ceil(B.length / 8);
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Entradas y salidas">${tk.map(v => `<path d="M${L} ${y(v)}H${W}" stroke="#2c4278"/><text class="amt" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${corto(v)}</text>`).join('')}${B.map((b, i) => { const c = L + sl * (i + .5), [a, o] = D[i]; return `${a ? `<path d="${bar4(c - w - 1, y(a), w, bt - y(a))}" fill="${CIN}"/>` : ''}${o ? `<path d="${bar4(c + 1, y(o), w, bt - y(o))}" fill="${COUT}"/>` : ''}${i % ev === 0 ? `<text x="${c}" y="${H - 5}" text-anchor="middle">${esc(b.n)}</text>` : ''}<rect x="${L + sl * i}" y="0" width="${sl}" height="${H}" fill="transparent" data-tip="${esc(b.l + ': entró ' + money(a) + ', salió ' + money(o))}"/>` }).join('')}</svg>`;
+}
+function gLine(P) {
+  const W = 360, H = 200, L = 54, bt = H - 22, vs = P.map(p => p.v); let lo = Math.min(...vs), hi = Math.max(...vs); if (hi - lo < Math.max(1000, hi * .02)) { lo -= Math.max(500, hi * .1); hi += Math.max(500, hi * .1) }
+  const p10 = 10 ** Math.floor(Math.log10(hi - lo)), st = [.5, 1, 2, 5].map(x => x * p10).find(x => (hi - lo) / x <= 4), tk = []; for (let v = Math.floor(lo / st) * st; v < hi + st * .999; v += st) tk.push(v);
+  const y = v => bt - (v - tk[0]) / (tk.at(-1) - tk[0]) * (bt - 14), x = i => P.length < 2 ? (L + W) / 2 : L + 6 + (W - L - 14) * i / (P.length - 1), sl = (W - L) / P.length, e = P.length - 1;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Tu plata en el tiempo">${tk.map(v => `<path d="M${L} ${y(v)}H${W}" stroke="#2c4278"/><text class="amt" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${corto(v)}</text>`).join('')}<path d="M${P.map((p, i) => x(i).toFixed(1) + ' ' + y(p.v).toFixed(1)).join('L')}" fill="none" stroke="${CIN}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${x(e)}" cy="${y(P[e].v)}" r="5" fill="${CIN}" stroke="#0f1f43" stroke-width="2"/><text x="${L}" y="${H - 5}">${esc(P[0].n)}</text><text x="${W}" y="${H - 5}" text-anchor="end">${esc(P[e].n)}</text>${P.map((p, i) => `<rect x="${L + sl * i}" y="0" width="${sl}" height="${H}" fill="transparent" data-tip="${esc(p.l + ': tenías ' + money(p.v))}"/>`).join('')}</svg>`;
+}
+function gDonut(R, tot) {
+  let a = -Math.PI / 2; const pt = (r, t) => (80 + r * Math.cos(t)).toFixed(2) + ' ' + (80 + r * Math.sin(t)).toFixed(2);
+  return `<svg viewBox="0 0 160 160" role="img" aria-label="Gastos por categoría">${R.map(([c, n]) => { const w = n / tot * Math.PI * 2, b = a + Math.min(w, Math.PI * 2 - .001), big = w > Math.PI ? 1 : 0, d = `M${pt(76, a)}A76 76 0 ${big} 1 ${pt(76, b)}L${pt(50, b)}A50 50 0 ${big} 0 ${pt(50, a)}Z`; a = b; return `<path d="${d}" fill="${CCAT[c] || CCAT.Otros}" stroke="#0f1f43" stroke-width="${R.length > 1 ? 2 : 0}" data-tip="${esc(c + ': ' + money(n) + ', ' + pct(n, tot) + '%')}"/>` }).join('')}<text x="80" y="74" text-anchor="middle">Gastaste</text><text class="amt big" x="80" y="94" text-anchor="middle">₡${corto(tot)}</text></svg>`;
+}
+const hbar = (n, x, mx, col, extra = '') => `<div class="hb"><span>${esc(n)}</span><b class="n">${money(x)}</b><i><u style="width:${Math.max(1, x / mx * 100)}%;background:${col}"></u></i>${extra}</div>`;
+const byCat = L => { const C = {}; for (const t of L) if (t.type === 'gasto') C[CCAT[t.cat] ? t.cat : 'Otros'] = (C[CCAT[t.cat] ? t.cat : 'Otros'] || 0) + t.amt; return C };
+// Consejos sacados solo de lo anotado
+function tips(R) {
+  const L = inR(R.from, R.to), P = inR(...R.prev), I = sumT(L, KIN), O = sumT(L, KOUT), po = sumT(P, KOUT), C = byCat(L), PC = byCat(P), T = [], add = (s, t, d) => T.push({ s, t, d }), B = Core.balances(S);
+  if (I > 0) { const q = I - O, k = pct(q, I); q < 0 ? add(2, 'Gastás más de lo que entra', 'Entraron ' + money(I) + ' y salieron ' + money(O) + '. Te pasaste ' + money(-q) + '.') : k >= 20 ? add(0, 'Te está quedando plata', 'De cada ₡100 que entran te quedan ₡' + k + '.') : add(1, 'Te queda poco', 'De cada ₡100 que entran te quedan ₡' + k + '.') } else if (O > 0) add(1, 'Solo hay salidas', 'Salieron ' + money(O) + ' y no hay entradas anotadas en este periodo.');
+  if (po > 0) { const k = pct(O - po, po); if (k > 15) add(2, 'Subió el gasto', 'Llevás ' + money(O - po) + ' más que en el periodo anterior, ' + k + '% más.'); else if (k < -10) add(0, 'Bajó el gasto', 'Llevás ' + money(po - O) + ' menos que en el periodo anterior.') }
+  const g = Object.entries(C).sort((a, b) => b[1] - a[1]), G = g.reduce((x, c) => x + c[1], 0); if (g[0] && g.length > 1 && pct(g[0][1], G) >= 40) add(1, 'Mucho en ' + g[0][0].toLowerCase(), 'Se lleva ' + pct(g[0][1], G) + '% de tus gastos: ' + money(g[0][1]) + '.');
+  const up = Object.entries(C).filter(([c, n]) => PC[c] > 0 && n > PC[c] * 1.3 && n - PC[c] > 5000).sort((a, b) => b[1] - PC[b[0]] - a[1] + PC[a[0]])[0]; if (up) add(1, up[0] + ' va en aumento', money(up[1] - PC[up[0]]) + ' más que en el periodo anterior.');
+  const hm = L.filter(t => t.type === 'gasto' && t.amt <= 3000 && !t.id.startsWith('b-')); if (hm.length >= 5) add(1, 'Compras pequeñas', hm.length + ' compras de ₡3 000 o menos suman ' + money(sumT(hm, ['gasto'])) + '.');
+  const bu = S.cfg.budget || {}, mc = byCat(inR(R.to.slice(0, 7) + '-01', R.to)); for (const c in bu) if (bu[c] > 0 && (mc[c] || 0) > bu[c]) add(2, 'Te pasaste en ' + c.toLowerCase(), money(mc[c] - bu[c]) + ' sobre tu límite del mes.');
+  for (const c of S.cards) { const o = owedCard(c); if (o > c.limit * .3) add(2, 'Tarjeta ' + c.name + ' cargada', 'Usás ' + pct(o, c.limit) + '% del límite. Si no la pagás completa, el banco te cobra intereses.') }
+  const cd = cdps().filter(v => !v.paid); if (cd.length) add(0, 'Tus certificados te dan', money(cd.reduce((x, v) => x + cdpInt(v), 0)) + ' de interés cuando venzan.');
+  const li = S.loans.reduce((x, l) => x + Core.loan(l, S.tx, R.to).intPaid, 0); if (li >= 1) add(0, 'Te pagaste interés a vos', money(Math.round(li)) + ' que volvieron a tus cuentas.');
+  const ice = S.vaults.reduce((x, v) => x + B[v.id], 0), all = S.accs.reduce((x, a) => x + B[a.id], ice); if (all > 0) ice > 0 ? add(0, 'Tenés plata apartada', pct(ice, all) + '% de tu plata está en sobres, congelada o en certificados.') : add(1, 'No tenés nada apartado', 'Un sobre o una congelada te ayuda a no gastarlo todo.');
+  const se = S.tx.filter(t => t.type === 'ajuste' && t.note === SE && t.amt < 0).reduce((x, t) => x - t.amt, 0); if (se) add(2, 'Hay plata sin explicar', money(se) + ' salieron y no sabés en qué.');
+  return T.sort((a, b) => b.s - a.s);
+}
+function renderGraf() {
+  const R = gRange(), L = inR(R.from, R.to), I = sumT(L, KIN), O = sumT(L, KOUT), n0 = '<p class="mut" style="padding:24px 0">No hay movimientos en este periodo.</p>', tip = 'Tocá el gráfico para ver el detalle.';
+  $('gper').innerHTML = PERS.map(([k, t]) => `<button data-per="${k}" aria-pressed="${k === gPer}">${t}</button>`).join('');
+  const D = R.B.map(b => { const z = inR(b.a, b.b); return [sumT(z, KIN), sumT(z, KOUT)] });
+  $('g0').innerHTML = `<div class="g3"><div>Entró<b class="n">${money(I)}</b></div><div>Salió<b class="n">${money(O)}</b></div><div>${I >= O ? 'Te quedó' : 'Te faltó'}<b class="n">${money(Math.abs(I - O))}</b></div></div><div class="gc"><p class="lg"><i style="background:${CIN}"></i>Entró<i style="background:${COUT}"></i>Salió</p>${I || O ? gBars(R.B, D) + `<p class="tip">${tip}</p>` : n0}</div>`;
+  const C = byCat(L), tot = Object.values(C).reduce((x, y) => x + y, 0), sl = Object.keys(CCAT).filter(c => C[c]).map(c => [c, C[c]]), top = [...sl].sort((a, b) => b[1] - a[1]), M = {}; for (const t of L) if (t.type === 'gasto' && t.note) (M[nz(t.note)] ||= { n: t.note, x: 0, c: 0 }, M[nz(t.note)].x += t.amt, M[nz(t.note)].c++);
+  const pl = Object.values(M).sort((a, b) => b.x - a.x).slice(0, innerHeight < 720 ? 1 : 4);
+  $('g1').innerHTML = tot ? `<div class="gc"><div class="gd">${gDonut(sl, tot)}<div>${top.slice(0, 6).map(([c, n]) => `<p><i style="background:${CCAT[c]}"></i><span>${esc(c)}</span><b class="n">${pct(n, tot)}%</b></p>`).join('')}${top.length > 6 ? `<p class="mut s">y ${top.length - 6} más</p>` : ''}</div></div><p class="tip">${tip}</p></div>${pl.length ? `<div class="gc"><h3>Dónde más gastaste</h3>${pl.map(p => hbar(p.n + (p.c > 1 ? ', ' + p.c + ' veces' : ''), p.x, pl[0].x, '#f3cb68')).join('')}</div>` : ''}` : n0;
+  const st = Math.max(1, Math.ceil(R.len / 45)), P = [], f0 = Math.max(Core.day(R.from), Math.min(...S.accs.map(a => firstAt(a.id) ? Core.day(dayOf(firstAt(a.id))) : Core.day(R.to)))); for (let k = f0; k <= Core.day(R.to); k += st) { const d = Core.str(k + st > Core.day(R.to) ? Core.day(R.to) : k), b = Core.balances(S, d); P.push({ v: Object.values(b).reduce((x, y) => x + y, 0), n: fecha(d, { day: 'numeric', month: 'short' }).replace('.', ''), l: fecha(d, { day: 'numeric', month: 'long' }) }) }
+  const ty = [['Compras', t => t.type === 'gasto' && !t.id.startsWith('b-') && !t.card && t.cat !== 'Deudas'], ['Pagos fijos', t => t.id.startsWith('b-') && t.cat !== 'Deudas'], ['SINPE enviados', t => t.type === 'sout'], ['Tarjetas y deudas', t => t.type === 'gasto' && (t.card || t.cat === 'Deudas')]].map(([n, f]) => [n, L.filter(f).reduce((x, t) => x + t.amt, 0)]), ti = [['Salario', 'sal'], ['SINPE recibidos', 'sin'], ['Otras entradas', 'ing']].map(([n, k]) => [n, sumT(L, [k])]).filter(x => x[1]);
+  $('g2').innerHTML = `<div class="gc"><h3>Tu plata en el tiempo</h3>${P.length > 1 ? gLine(P) + `<p class="tip">${tip}</p>${f0 > Core.day(R.from) ? '<p class="s mut">Empieza en tu primer reporte de saldos.</p>' : ''}` : '<p class="mut" style="padding:16px 0">Mañana vas a ver aquí cómo se mueve tu saldo. Necesito al menos dos días desde tu primer reporte.</p>'}</div>`;
+  const row = (A, t, c) => { const mx = Math.max(...A.map(x => x[1])); return mx > 0 ? `<div class="gc"><h3>${t}</h3>${A.filter(x => x[1]).map(x => hbar(x[0], x[1], mx, c)).join('')}</div>` : '' };
+  $('g3').innerHTML = row(ti, 'De dónde entra', CIN) + row(ty, 'A dónde sale', COUT) || n0;
+  const N = ['Bien', 'Cuidado', 'Ojo'], ico = ['M5 12l4.500 4.500L19 7', 'M12 5v9M12 18v.5', 'M6 6l12 12M18 6L6 18'], cl = ['var(--pos)', 'var(--ice)', 'var(--neg)'];
+  $('g4').innerHTML = `<div class="box">${tips(R).slice(0, innerHeight < 720 ? 4 : 5).map(t => `<div class="row"><span style="color:${cl[t.s]};flex:none;width:58px;font-size:13px;font-weight:600;text-align:center">${ic(ico[t.s]).replace('<svg', '<svg width="20" style="display:block;margin:0 auto 2px"')}${N[t.s]}</span><span style="flex:1"><b>${esc(t.t)}</b><small>${esc(t.d)}</small></span></div>`).join('') || '<p class="mut" style="padding:18px">Anotá compras y entradas para darte consejos.</p>'}</div><p class="s mut in" style="padding-top:10px">Sale de lo que anotaste en JARE. No es asesoría financiera.</p>`;
+}
+$('v-graf').addEventListener('click', e => { const t = e.target.closest('[data-tip]'); if (t) { const c = t.closest('.gc'); c.querySelector('.tip').textContent = t.dataset.tip; c.querySelectorAll('.sel').forEach(x => x.classList.remove('sel')); t.classList.add('sel') } });
 /* ---------- Avisos, cuentas, tarjetas, sobres y certificados ---------- */
 const rowb = (f, a, t, x, g) => `<button type="button" class="row" data-f="${f}" data-a="${esc(a)}"><span><b>${esc(t)}</b><small>${esc(x)}</small></span><span class="${/₡/.test(g) ? 'n' : 'go'}">${esc(g)}</span></button>`;
 const listB = h => `<div class="box" style="margin:0;background:var(--pan2)">${h}</div>`;
@@ -620,6 +690,7 @@ document.addEventListener('click', e => {
   else if (d.fav) { const t = S.tx.find(t => t.id === d.fav); if (t) { $('f-note').value = t.note; $('f-acc').value = t.acc; if (t.cat) $('f-cat').value = t.cat; if (!$('f-amt').value) $('f-amt').value = t.amt } }
   else if (b.id === 'march') { const m = S.bills.find(x => nz(x.name).includes('marchamo')), y = +Core.today().slice(0, 4); if (m) open('bill', m.id); else open('bill', '', { note: 'Marchamo', freq: 'ano', date: y + '-12-31', cat: 'Transporte' }) }
   else if (b.id === 'cbs' || d.ibs) { const x = d.ibs ? 'Cuenta IBAN: ' + ibGet()[d.ibs] + (Core.BANKS[S.cfg.mail?.banks?.[d.ibs]] ? '\nBanco: ' + Core.BANKS[S.cfg.mail.banks[d.ibs]].name : '') + (S.cfg.tel ? '\nSINPE Móvil: ' + tel(S.cfg.tel) : '') : $('cbt').textContent; (navigator.share ? navigator.share({ text: x }) : navigator.clipboard.writeText(x).then(() => { b.textContent = 'Copiado' })).catch(() => { }) }
+  else if (d.per) { gPer = d.per; try { localStorage.banco_per = gPer } catch { } renderGraf() }
   else if (d.con) $('f-note').value = S.cons.find(c => c.id === d.con)?.name || '';
   else if (d.day) { calD = d.day; redraw() }
   else if (d.mon) { calM = Core.addMonths(calM + '-01', +d.mon).slice(0, 7); calD = calM === Core.today().slice(0, 7) ? Core.today() : calM + '-01'; redraw() }
@@ -739,7 +810,7 @@ async function readMail(force) {
   } catch (e) { console.error(e); say(MAILERR[e?.code] || 'No se pudo leer Gmail. Tocá Buscar para probar otra vez.') } finally { reading = false }
 }
 const guess = n => { const k = n.toLowerCase().trim(), t = S.tx.filter(t => t.type === 'gasto' && t.cat && (t.note || '').toLowerCase().trim() === k).sort((a, b) => b.at - a.at)[0]; return t ? t.cat : guess0(n) };
-const guess0 = n => /super|súper|mini|abasteced|pulper|walmart|pali|maxi|automercado|megasuper/i.test(n) ? 'Súper' : /servicentro|gasolin|estacion|uber|didi|parqueo/i.test(n) ? 'Transporte' : /resta|soda|pizza|burger|mcdonald|kfc|cafe|panader/i.test(n) ? 'Comida' : /farmacia|clinica|hospital/i.test(n) ? 'Salud' : 'Otros';
+const guess0 = n => /super|súper|mini|abasteced|pulper|walmart|pali|maxi|automercado|megasuper/i.test(n) ? 'Súper' : /servicentro|gasolin|estacion|uber|didi|parqueo/i.test(n) ? 'Transporte' : /resta|soda|pizza|burger|mcdonald|kfc|cafe|panader/i.test(n) ? 'Comida' : /farmacia|clinica|hospital/i.test(n) ? 'Salud' : /kolbi|claro|liberty|cnfl|netflix|spotify|apple|google/i.test(n) ? 'Servicios' : /tienda|zapat|moda|ropa/i.test(n) ? 'Ropa' : /cine|bar |juego|estadio/i.test(n) ? 'Ocio' : /ferreter|epa |construplaza/i.test(n) ? 'Casa' : 'Otros';
 
 /* ---------- Datos ---------- */
 try { if (localStorage.banco_hide) { document.body.classList.add('hide'); $('eye').setAttribute('aria-pressed', 'true') } } catch { }
