@@ -1,14 +1,17 @@
-const V = 212, F = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'manifest.json', 'novedades.json', 'logo.webp', 'logo-v.webp', 'icono-180.png', 'icono-192.png', 'icono-512.png'];
+const V = 213, F = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'manifest.json', 'novedades.json', 'logo.webp', 'logo-v.webp', 'icono-180.png', 'icono-192.png', 'icono-512.png'];
+const SELLO = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'novedades.json'];
 // Cada versión se guarda aparte. La app usa la que dice 'jare-cfg' y solo cambia cuando la persona toca Actualizar
 const cfg = () => caches.open('jare-cfg'), usada = async () => { const r = await (await cfg()).match('v'); return r ? r.text() : null };
 self.addEventListener('install', e => e.waitUntil((async () => {
   const c = await caches.open('jare-' + V);
-  for (const u of F) { const r = await fetch(u + '?v=' + V, { cache: 'reload' }); if (!r.ok) throw Error(u); await c.put(u, r) }
+  // Cada archivo trae su número. Si el servidor todavía da uno viejo, espera y lo vuelve a pedir: nunca quedan mezclados
+  for (const u of F) { let r, ok = false; for (let i = 0; i < 6 && !ok; i++) { if (i) await new Promise(z => setTimeout(z, 5000)); r = await fetch(u + '?v=' + V + (i ? '-' + i : ''), { cache: 'reload' }).catch(() => null); if (!r?.ok) continue; const t = SELLO.includes(u) ? await r.clone().text() : ''; ok = !t || (u === 'novedades.json' ? JSON.parse(t).v === V : new RegExp('V(?: = )?' + V + '\\b').test(t)) } if (!ok) throw Error(u); await c.put(u, r) }
   await c.put('lista', new Response('ok')); await self.skipWaiting();
 })()));
 self.addEventListener('activate', e => e.waitUntil((async () => {
   let u = await usada(); if (!u || !(await caches.has(u))) { u = 'jare-' + V; await (await cfg()).put('v', new Response(u)) }
-  for (const k of await caches.keys()) if (/^jare-\d+$/.test(k) && k !== u && k !== 'jare-' + V) await caches.delete(k);
+  // Guarda la que se usa y las más nuevas: el botón Actualizar puede estar esperando una de esas
+  const nu = +u.slice(5), L = (await caches.keys()).filter(k => /^jare-\d+$/.test(k)).sort((a, b) => b.slice(5) - a.slice(5)); let q = 0; for (const k of L) if (k !== u && (+k.slice(5) < nu || ++q > 4)) await caches.delete(k);
   await caches.delete('jare-letra');
   await self.clients.claim();
 })()));

@@ -453,20 +453,22 @@ Object.assign(F, {
 // 131 se muestra 13.1 y 140 se muestra 14
 const verTxt = v => v === window.JARE_V ? window.JARE_T : upd?.v === v && upd.t ? upd.t : String(v / 10);
 let upd = null; const VER = window.JARE_V || 0;
+// La más nueva que esté completa. Una a medio bajar no tapa a la anterior
 async function lookUpd() {
   if (!LOCAL || !window.caches || !VER) return;
-  try { const n = Math.max(0, ...(await caches.keys()).map(k => +(/^jare-(\d+)$/.exec(k)?.[1] || 0))); if (n <= VER) return; const c = await caches.open('jare-' + n); if (!await c.match('lista')) return;
-    const nov = await (await c.match('novedades.json'))?.json().catch(() => null); if (upd?.v === n) return; upd = { v: n, n: nov?.n || [], t: nov?.t }; pintaUpd(); if (openGate && tab === 'inicio') render() } catch { }
+  try { for (const n of (await caches.keys()).map(k => +(/^jare-(\d+)$/.exec(k)?.[1] || 0)).filter(n => n > VER).sort((x, y) => y - x)) { const c = await caches.open('jare-' + n); if (!await c.match('lista')) continue; if (upd?.v === n) return pintaUpd(); const nov = await (await c.match('novedades.json'))?.json().catch(() => null); upd = { v: n, n: nov?.n || [], t: nov?.t }; pintaUpd(); if (openGate && tab === 'inicio') render(); return } if (upd) { upd = null; pintaUpd() } } catch { }
 }
 // Aviso de versión nueva, siempre arriba. Después: lo aparta media hora o hasta que volvás a abrir la app
-let updZ = 0; const pintaUpd = () => { const e = $('updb'); if (!e) return; e.hidden = !upd || Date.now() < updZ; if (!e.hidden) $('updt').textContent = 'No borra tus datos' };
+let updZ = 0; const pintaUpd = () => { const e = $('updb'); if (!e) return; e.hidden = !upd || Date.now() < updZ; if (!e.hidden) $('updt').innerHTML = 'Pasás a la <span class="n" style="font-weight:700">' + esc(verTxt(upd.v)) + '</span><br>Tenés la <span class="n">' + esc(window.JARE_T || verTxt(VER)) + '</span>' };
 $('updn').onclick = () => { updZ = Date.now() + 18e5; pintaUpd(); toast('Seguís con la versión de ahora') };
-$('updy').onclick = async () => { const b = $('updy'); if (b.disabled) return; b.disabled = true; b.textContent = 'Un momento…'; try { await F.nueva.save() } catch (e) { b.disabled = false; b.textContent = 'Actualizar'; toast(e?.say || 'No se pudo actualizar. Probá otra vez.') } };
-async function checkUpd() { try { const g = await navigator.serviceWorker?.getRegistration(); await g?.update(); const w = g?.installing; if (w) w.addEventListener('statechange', () => { if (w.state === 'activated') lookUpd() }) } catch { } await lookUpd() }
+$('updy').onclick = async () => { const b = $('updy'); if (b.disabled) return; b.disabled = true; b.textContent = 'Un momento…'; try { if (await F.nueva.save() !== 'keep') { b.disabled = false; b.textContent = 'Actualizar' } } catch (e) { b.disabled = false; b.textContent = 'Actualizar'; toast(e?.say || 'No se pudo actualizar. Probá otra vez.') } };
+async function checkUpd() { try { const g = await navigator.serviceWorker?.getRegistration(); await g?.update(); const w = g?.installing || g?.waiting; if (w) w.addEventListener('statechange', () => { if (w.state === 'activated') lookUpd() }) } catch { } await lookUpd() }
 if (LOCAL && /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone && $('saf')) $('saf').hidden = false;
 if (LOCAL) { setTimeout(checkUpd, 4000); setInterval(checkUpd, 6e5); setInterval(pintaUpd, 6e4); document.addEventListener('visibilitychange', () => { if (!document.hidden) { updZ = 0; pintaUpd(); checkUpd() } }) }
-Object.assign(F, { nueva: { html: () => { return upd ? `<h2>Nueva versión ${verTxt(upd.v)}</h2>${upd.n.length ? `<ul style="margin:0;padding-left:20px;display:grid;gap:8px">${upd.n.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<p>Tus datos, tu contraseña y Face ID quedan igual.</p><p class="s mut">Si escogés Después, seguís usando la app como está. La encontrás en Ajustes.</p>${end('Actualizar ahora').replace('>Cerrar<', '>Después<')}` : `<h2>Estás al día</h2><p class="mut">Tenés la versión ${verTxt(VER)} de PVCJ.</p>${end('')}` },
-  async save() { if (!upd) return; const u = 'jare-' + upd.v; if (!await (await caches.open(u)).match('lista')) bad('No terminó de descargar. Probá otra vez en un momento.'); await queue; await (await caches.open('jare-cfg')).put('v', new Response(u)); try { sessionStorage.jare_upd = Date.now() } catch { } location.reload(); return 'keep' } } });
+Object.assign(F, { nueva: { html: () => { return upd ? `<h2>Nueva versión</h2><p class="s mut" style="margin:0">Pasás a la <b class="n">${esc(verTxt(upd.v))}</b><br>Tenés la <span class="n">${esc(window.JARE_T || verTxt(VER))}</span></p>${upd.n.length ? `<ul style="margin:0;padding-left:20px;display:grid;gap:8px">${upd.n.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<p>Tus datos, tu contraseña y Face ID quedan igual.</p><p class="s mut">Si escogés Después, seguís usando la app como está. La encontrás en Ajustes.</p>${end('Actualizar ahora').replace('>Cerrar<', '>Después<')}` : `<h2>Estás al día</h2><p class="mut">Tenés la versión ${verTxt(VER)} de PVCJ.</p>${end('')}` },
+  async save() { if (!upd) return; const lista = async () => { await lookUpd(); return upd && await caches.has('jare-' + upd.v) && await (await caches.open('jare-' + upd.v)).match('lista') }; let ok = await lista(); if (!ok) { try { await (await navigator.serviceWorker.getRegistration())?.update() } catch { } for (let i = 0; i < 20 && !(ok = await lista()); i++) await new Promise(z => setTimeout(z, 1500)) } if (!ok) bad('Todavía se está bajando. Revisá el internet y tocá otra vez.'); const u = 'jare-' + upd.v; try { localStorage.banco_updv = upd.v } catch { } await Promise.race([queue, new Promise(z => setTimeout(z, 4000))]); await (await caches.open('jare-cfg')).put('v', new Response(u)); try { sessionStorage.jare_upd = Date.now() } catch { } location.reload(); return 'keep' } } });
+// Después de actualizar dice en cuál versión quedaste
+setTimeout(() => { try { const v = +localStorage.banco_updv; if (!v) return; delete localStorage.banco_updv; const t = setInterval(() => { if (!S.cfg || !openGate) return; clearInterval(t); toast(VER >= v ? 'Listo. Ya tenés la versión ' + window.JARE_T : 'No se pudo cambiar de versión. Seguís con la ' + window.JARE_T) }, 700) } catch { } }, 500);
 /* ---------- Leer avisos del banco, cobrar y pagar ---------- */
 // Anota en el registro una entrada a la app del banco. Devuelve si el texto era eso
 function bankLogin(text) {
@@ -2660,3 +2662,4 @@ async function start(d = {}) {
 hot?.snapshot(() => ({ tab, dlg: dlg && { f: dlg.f, a: dlg.a, v: vals() } }));
 hot?.ready ? hot.ready(start) : start(hot?.data ?? {});
 }
+/*V213*/
