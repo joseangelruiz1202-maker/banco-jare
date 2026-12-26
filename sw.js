@@ -1,4 +1,4 @@
-const V = 205, F = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'manifest.json', 'novedades.json', 'logo.webp', 'logo-v.webp', 'icono-180.png', 'icono-192.png', 'icono-512.png'];
+const V = 206, F = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'manifest.json', 'novedades.json', 'logo.webp', 'logo-v.webp', 'icono-180.png', 'icono-192.png', 'icono-512.png'];
 // Cada versión se guarda aparte. La app usa la que dice 'jare-cfg' y solo cambia cuando la persona toca Actualizar
 const cfg = () => caches.open('jare-cfg'), usada = async () => { const r = await (await cfg()).match('v'); return r ? r.text() : null };
 self.addEventListener('install', e => e.waitUntil((async () => {
@@ -21,3 +21,7 @@ self.addEventListener('fetch', e => {
     return r || fetch(e.request);
   })());
 });
+
+// Aviso de correo: llega cifrado y solo se abre aquí
+self.addEventListener('push', e => { let d = {}; try { d = e.data.json() } catch { } e.waitUntil(self.registration.showNotification(d.t || 'Mi correo', { body: d.b || 'Tenés correo nuevo', icon: 'icono-192.png', badge: 'icono-192.png', tag: d.i || undefined, data: d.i || '' })) });
+self.addEventListener('notificationclick', e => { e.notification.close(); e.waitUntil((async () => { const L = await self.clients.matchAll({ type: 'window', includeUncontrolled: true }); if (L[0]) { L[0].postMessage({ cor: 1 }); return L[0].focus() } return self.clients.openWindow('./?c=1') })()) });
