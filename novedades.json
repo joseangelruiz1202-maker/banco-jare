@@ -1,1 +1,1 @@
-{"v": 162, "t": "14.12.1.9", "n": ["Hablás y PVCJ sabe solo si es gasto, ganancia, pago fijo, deuda, ahorro o vale, y lo guarda", "Te muestra en pantalla lo que anotó, con Corregir y Eliminar", "También entiende: no, eran tres mil, o borralo"]}
+{"v": 163, "t": "14.12.2.1", "n": ["Lo que decís por voz se guarda solo y se va sumando a la lista: Agregar otro no borra lo anterior", "Tocá cualquiera de la lista para corregirlo o eliminarlo, y volvés a la lista"]}
