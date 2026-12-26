@@ -1,4 +1,4 @@
-const V = 166, F = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'manifest.json', 'novedades.json', 'simbolo.webp', 'simbolo-v.webp', 'icono-v.png', 'icono-180.png', 'icono-192.png', 'icono-512.png'];
+const V = 167, F = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'manifest.json', 'novedades.json', 'logo.webp', 'logo-v.webp', 'icono-180.png', 'icono-192.png', 'icono-512.png'];
 // Cada versión se guarda aparte. La app usa la que dice 'jare-cfg' y solo cambia cuando la persona toca Actualizar
 const cfg = () => caches.open('jare-cfg'), usada = async () => { const r = await (await cfg()).match('v'); return r ? r.text() : null };
 self.addEventListener('install', e => e.waitUntil((async () => {
