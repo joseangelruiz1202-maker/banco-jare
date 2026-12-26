@@ -175,9 +175,9 @@ const Core = {
     const amt = Core.num(one.match(/Monto(?: debitado)?: ?(?:₡|CRC)? ?([\d.,]+)/i)?.[1] || one.match(/Monto debitado ?₡ ?([\d.,]+)/i)?.[1]);
     const self = !!own && words(dest) === own, usd = /Monto[^.]{0,20}(\$|USD|d[oó]lar)/i.test(one);
     const fin = r => amt > 0 && !usd && d ? r : { ...r, amt: NaN, review: true };
-    if (/debitado de su cuenta/i.test(one)) { const why = get(/Motivo: ?(.+?) Esta transacci/i); return fin({ type: 'sout', amt, d, note: tidy(dest + (why && !/^transferencia sinpe$/i.test(why) ? ', ' + why : '')), entity: self ? ent : null }) }
-    if (/acreditado en su cuenta/i.test(one)) return fin({ type: /sinpe m/i.test(one) ? 'sin' : 'ing', amt, d, note: self ? 'Desde ' + ent : tidy((dest && !/^transferencia/i.test(dest) ? dest + ', ' : '') + get(/(?:Nombre cliente origen|Descripci[oó]n): ?(.+?) (?:Entidad|Monto|Esta transacci)/i)) || 'Transferencia recibida', entity: self ? ent : null });
-    if (/transferencia entre cuentas/i.test(one)) return fin({ type: 'sout', amt, d, note: get(/Cuenta destino ?CR\d{20} ?(.+?) Monto debitado/i) || 'Transferencia BCR' });
+    if (/debitado de su cuenta/i.test(one)) { const why = get(/Motivo: ?(.+?) Esta transacci/i); return fin({ type: 'sout', via: /sinpe m/i.test(one) ? null : 'tr', amt, d, note: tidy(dest + (why && !/^transferencia sinpe$/i.test(why) ? ', ' + why : '')), entity: self ? ent : null }) }
+    if (/acreditado en su cuenta/i.test(one)) return fin({ type: /sinpe m/i.test(one) ? 'sin' : 'ing', via: /sinpe m/i.test(one) ? null : 'tr', amt, d, note: self ? 'Desde ' + ent : tidy((dest && !/^transferencia/i.test(dest) ? dest + ', ' : '') + get(/(?:Nombre cliente origen|Descripci[oó]n): ?(.+?) (?:Entidad|Monto|Esta transacci)/i)) || 'Transferencia recibida', entity: self ? ent : null });
+    if (/transferencia entre cuentas/i.test(one)) return fin({ type: 'sout', via: 'tr', amt, d, note: get(/Cuenta destino ?CR\d{20} ?(.+?) Monto debitado/i) || 'Transferencia BCR' });
     if (/dep[oó]sito a su cuenta/i.test(one)) { const x = Core.num(one.match(/Monto[^\d]{0,25}([\d.,]+)/i)?.[1]); return x > 0 && d ? { type: 'ing', amt: x, d, note: 'Depósito en punto Tucán' } : { type: 'ing', amt: NaN, d, note: 'Depósito en punto Tucán', review: true } }
     return { review: true, type: 'gasto', amt: NaN, d, note: tidy(subject) };
   },
