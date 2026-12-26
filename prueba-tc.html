@@ -1,0 +1,4 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Prueba</title><pre id="o">Probando</pre><script>
+const U=['https://www.tipocambiocr.net/today/full.json','https://www.tipocambiocr.net/today.json','https://api.hacienda.go.cr/indicadores/tc/dolar','https://tipodecambio.paginasweb.cr/api'];
+Promise.all(U.map(u=>fetch(u).then(async r=>u+' OK '+r.status+' '+(await r.text()).slice(0,1200),e=>u+' FALLA '+e.message))).then(R=>document.getElementById('o').textContent=R.join('\n\n')+'\nFIN')
+</script>
