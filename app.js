@@ -1500,7 +1500,7 @@ function vozItems(txt) {
   }).filter(Boolean).slice(0, 5);
 }
 let oido = null, vozViva = null, vozTec = false;
-// En iOS 27 el micrófono de las apps web queda sordo desde la segunda vez (WebKit 321436). Sirve si antes habla el teléfono y nunca se corta la escucha con stop ni abort
+// En iOS 27 el micrófono de las apps web queda sordo desde la segunda vez (WebKit 321436). Ayuda que antes hable el teléfono y esperar a que la escucha termine sola. A los 2 segundos de silencio se apaga siempre
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), SPK = 'speechSynthesis' in window;
 const espera = ms => new Promise(ok => setTimeout(ok, ms));
 let frN = 0, vozUsd = false;
@@ -1508,27 +1508,28 @@ let frN = 0, vozUsd = false;
 const frase = () => new Promise(ok => { if (!vozUsd) { vozUsd = true; return ok() } if (!IOS || !SPK) return ok(); let d = false, ini = false; const yo = ++frN, y = () => { if (!d) { d = true; ok() } }, no = () => { if (!d) { if (yo === frN) speechSynthesis.cancel(); y() } }; try { if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance('Decime'); u.lang = 'es-MX'; u.rate = 1.4; u.onstart = () => { ini = true }; u.onend = () => setTimeout(y, 150); u.onerror = () => setTimeout(y, 60); speechSynthesis.speak(u); setTimeout(() => { if (!ini) no() }, 600); setTimeout(no, 1800) } catch { y() } });
 // El iPhone solo deja hablar al teléfono después de un primer toque
 if (IOS && SPK) document.addEventListener('click', () => { try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u) } catch { } }, { once: true });
+// Apaga el micrófono. Si el iPhone ya lo está cerrando solo, no se corta
+let vozCor = 0; const corta = y => { if (!y || y._fin || y._cor) return; y._cor = 1; vozCor = Date.now(); if (vozViva === y) vozViva = null; y.onresult = y.onerror = null; y.onend = () => { y._fin = 1 }; try { y.stop() } catch { } setTimeout(() => { if (!y._fin) try { y.abort() } catch { } }, 400) };
 function oir(ui) {
   const R = window.SpeechRecognition || window.webkitSpeechRecognition; if (oido) return oido; if (!R) { ui.fin('', 'no'); return null }
   let r, txt = '', alts = [], er = '', hecho = false, oye = false, tw; const pon = on => document.querySelectorAll('#micb,#dmic,#vmic,#votro').forEach(b => b.classList.toggle('oye', on));
-  const fin = e => { if (hecho) return; hecho = true; clearTimeout(tw); if (oido === c) oido = null; pon(false); if (r && !txt) r._mal = 1; const t = vozMejor(txt.trim(), alts); ui.fin(t, t ? '' : e || er || 'nada') }, cierra = ms => { clearTimeout(tw); tw = setTimeout(fin, ms) };
-  const c = { listo() { if (hecho) return; if (!oye) { c.para(); ui.est(HOLD); return } if (!IOS) try { r.stop() } catch { } cierra(txt ? 200 : 700) }, para() { if (hecho) return; hecho = true; clearTimeout(tw); if (oido === c) oido = null; pon(false); if (!oye && SPK) speechSynthesis.cancel(); if (!IOS && r) try { r.abort() } catch { } } };
+  const fin = e => { if (hecho) return; hecho = true; clearTimeout(tw); if (oido === c) oido = null; pon(false); if (!txt && !er && r && !r._oyo && Date.now() - vozCor < 18e4 && vozCor) er = 'sorda'; corta(r); const t = vozMejor(txt.trim(), alts); ui.fin(t, t ? '' : e || er || 'nada') }, cierra = ms => { clearTimeout(tw); tw = setTimeout(fin, ms) };
+  const c = { listo() { if (hecho) return; if (!oye) { c.para(); ui.est(HOLD); return } if (!IOS) try { r.stop() } catch { } cierra(txt ? 200 : 700) }, para() { if (hecho) return; hecho = true; clearTimeout(tw); if (oido === c) oido = null; pon(false); if (!oye && SPK) speechSynthesis.cancel(); corta(r) } };
   const usa = pre => {
-    r.onresult = e => { const A = [...e.results], u = A[A.length - 1], todo = A.map(x => x[0].transcript).join(' ').trim(); r._f = todo; if (hecho) return; const q = x => pre && nz(x).startsWith(nz(pre)) ? x.slice(pre.length).trim() : x; if (pre && !nz(todo).startsWith(nz(pre))) pre = ''; txt = q(todo); const ant = A.slice(0, -1).map(x => x[0].transcript).join(' '); alts = [...u].map(x => q((ant + ' ' + x.transcript).trim())); if (!txt) return; ui.ver(txt); cierra(u.isFinal ? 250 : 1300) };
+    r.onresult = e => { const A = [...e.results], u = A[A.length - 1], todo = A.map(x => x[0].transcript).join(' ').trim(); r._f = todo; if (hecho) return; const q = x => pre && nz(x).startsWith(nz(pre)) ? x.slice(pre.length).trim() : x; if (pre && !nz(todo).startsWith(nz(pre))) pre = ''; txt = q(todo); const ant = A.slice(0, -1).map(x => x[0].transcript).join(' '); alts = [...u].map(x => q((ant + ' ' + x.transcript).trim())); if (!txt) return; ui.ver(txt); r._oyo = 1; cierra(2000) };
+    r.onspeechstart = () => { r._oyo = 1; if (!hecho) cierra(txt ? 2000 : 8000) };
     r.onerror = e => { er = /not-allowed|service|language/.test(e.error) ? 'no' : e.error === 'no-speech' ? 'nada' : e.error === 'network' ? 'red' : er || 'nada'; if (er === 'no') fin('no') };
-    r.onend = () => { if (vozViva === r) vozViva = null; if (hecho) return; if (pre && !txt) { pre = ''; abre() } else fin() } };
+    r.onend = () => { r._fin = 1; if (vozViva === r) vozViva = null; if (hecho) return; if (pre && !txt) { pre = ''; abre() } else fin() } };
   const abre = async () => { await frase(); if (hecho) return; try { r = new R() } catch { fin('no'); return } r.lang = 'es-MX'; r.interimResults = true; r.continuous = !IOS; r.maxAlternatives = 5; usa('');
     try { r.start(); vozViva = r; oye = true; ui.est('Te escucho'); cierra(8000) } catch { fin('no'); return }
-    // Último recurso: que el micrófono no se quede abierto si el iPhone nunca lo cierra
-    const y = r; let q = 0; const z = setInterval(() => { if (vozViva !== y) return clearInterval(z); if (oido) q = 0; else if ((q += 1) > 20) { clearInterval(z); vozViva = null; try { y.abort() } catch { } } }, 1000) };
+  };
   oido = c; pon(true);
-  if (vozViva?._mal) { try { vozViva.abort() } catch { } vozViva = null }
-  if (vozViva) { r = vozViva; usa(r._f || ' '); oye = true; ui.est('Te escucho'); cierra(8000) } else { ui.est('Un segundo'); abre() }
+  if (vozViva) corta(vozViva); ui.est('Un segundo'); abre();
   return c;
 }
 // El iPhone da varias versiones de lo que oyó: se usa la primera que la app sí entiende
 const vozMejor = (t, L) => { const ok = x => { try { return esPreg(x) ? !!resp(x) : vMonto(x) > 0 || VERB.test(pregK(x)) } catch { return false } }; return !t || ok(t) ? t : L.find(ok) || t };
-const vozE = e => e === 'no' ? 'El iPhone no dejó abrir este micrófono. Revisá que Siri y Dictado estén activos y que BV-Móvil Jse tenga permiso. Mientras tanto, escribilo, o usá el micrófono del teclado.' : e === 'red' ? 'Ocupa internet para entenderte. Probá otra vez con WiFi.' : e === 'corto' ? 'Tocá el micrófono y hablá.' : e === 'sorda' ? 'El iPhone no me pasó tu voz. Tocá el micrófono del teclado y hablá: yo contesto solo. Para arreglar este, cerrá BV-Móvil Jse del todo y volvé a abrirla.' : 'No te escuché. Tocá el micrófono otra vez, o escribilo.';
+const vozE = e => e === 'no' ? 'El iPhone no dejó abrir este micrófono. Revisá que Siri y Dictado estén activos y que BV-Móvil Jse tenga permiso. Mientras tanto, escribilo, o usá el micrófono del teclado.' : e === 'red' ? 'Ocupa internet para entenderte. Probá otra vez con WiFi.' : e === 'corto' ? 'Tocá el micrófono y hablá.' : e === 'sorda' ? 'El iPhone no me pasó tu voz. Tocá el micrófono del teclado y hablá: yo contesto solo. Para arreglar este, esperá un minuto, o cerrá BV-Móvil Jse del todo y volvé a abrirla.' : 'No te escuché. Tocá el micrófono otra vez, o escribilo.';
 // Dentro de una ventana: reparte lo hablado en las casillas
 function vozLlena(txt) {
   const fut = !['tx', 'tanq', 'falta', 'deup', 'paybill'].includes(dlg.f), t0 = numES(txt), fv0 = vFec(t0, fut), t = fv0 ? t0.replace(/\b(el )?\d{1,2} de (enero|febrero|marzo|abril|mayo|junio|julio|agosto|setiembre|septiembre|octubre|noviembre|diciembre)( de(l)? \d{4})?/i, ' ').replace(/\s+/g, ' ') : t0, k = nz(t), f = $('form'), vis = e => e.offsetParent && !e.readOnly && !e.disabled, E = [...f.querySelectorAll('input[id^=f-],textarea[id^=f-],select[id^=f-]')].filter(e => vis(e) && !['file', 'password', 'checkbox', 'email', 'url'].includes(e.type)), pon = (e, v) => { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); if (e.tagName === 'SELECT') e.dispatchEvent(new Event('change', { bubbles: true })) };
@@ -1599,7 +1600,7 @@ const vozSi = t => { try { return !t || t.length < 4 ? 0 : vMonto(t) > 0 && VERB
 const BUSV = /^\s*(b[uú]sc(a|á|ar|ame|áme)|encontr(a|á|ar|ame)|abr[ií]r?|d[oó]nde (est[aá]n?|veo|encuentro))\s+/i, busL = t => { const q = t.replace(BUSV, '').replace(/[¿?.]/g, '').trim(); if (q.length < 2) return []; const L = F.busca.filas(q); if (L.length) return L; const W = q.split(/\s+/).filter(w => w.length > 3); return W.length > 1 ? [...new Set(W.flatMap(w => F.busca.filas(w).slice(0, 12)))] : [] };
 const vozB = (t, n = 0) => { const q = t.replace(BUSV, '').replace(/[¿?.]/g, '').trim(), L = busL(t); return (L.length ? facPag(L, n, innerHeight < 700 ? 3 : 5) : '<p class="mut">No encontré nada con eso.</p>') + (conOn() && q.length > 1 ? `<button type="button" class="btn alt" style="width:100%;margin-top:10px" data-f="corl" data-a="${esc('q:' + q)}">Buscar en mi correo</button>` : '') };
 const vozTecl = e => { if (!$('f-vt')) { $('form').innerHTML = F.voz.html(1); F.voz.live() } vozTec = true; $('err').textContent = vozE(e); $('vst').textContent = HOLD; $('f-vt').value = ''; $('f-vt').focus() };
-const vozUI = { vmic: () => { const me = dlg, q0 = $('vq')?.textContent, ok = () => dlg === me && $('vst'); $('err').textContent = ''; if ($('f-vt')) { $('f-vt').value = ''; $('exl').innerHTML = ''; $('ok').hidden = true } return { est: s => { if (ok()) $('vst').textContent = s }, ver: t => { if (!ok()) return; if ($('f-vt')) $('f-vt').value = t; else if ($('vq')) $('vq').textContent = '“' + t + '”' }, fin: (t, e) => { if (!ok()) return; $('vst').textContent = $('f-vt') ? HOLD : ''; if (t) { vozTec = false; vozDa(t); return } if (q0 && $('vq')) $('vq').textContent = q0; if (!vozTec) { if (e === 'no') vozTecl(e); else $('err').textContent = vozE(e) } } } },
+const vozUI = { vmic: () => { const me = dlg, q0 = $('vq')?.textContent, ok = () => dlg === me && $('vst'); $('err').textContent = ''; if ($('f-vt')) { $('f-vt').value = ''; $('exl').innerHTML = ''; $('ok').hidden = true } return { est: s => { if (ok()) $('vst').textContent = s }, ver: t => { if (!ok()) return; if ($('f-vt')) $('f-vt').value = t; else if ($('vq')) $('vq').textContent = '“' + t + '”' }, fin: (t, e) => { if (!ok()) return; $('vst').textContent = $('f-vt') ? HOLD : ''; if (t) { vozTec = false; vozDa(t); return } if (q0 && $('vq')) $('vq').textContent = q0; if (!vozTec) { if (e === 'no' || e === 'sorda') vozTecl(e); else $('err').textContent = vozE(e) } } } },
   dmic: () => { const me = dlg, w = t => { if (dlg === me && $('err')) $('err').textContent = t }; return { est: w, ver: t => w('“' + t + '”'), fin: (t, e) => w(!t ? vozE(e) : vozLlena(t) ? 'Entendí: “' + t + '”. Revisalo y guardá.' : 'No supe dónde ponerlo: “' + t + '”.') } } };
 // Un toque empieza y otro termina. Si no lo tocás, termina solo
 document.addEventListener('click', e => { const b = e.target.closest?.('#micb,#dmic,#vmic,#votro'); if (!b) return; if (b.id === 'micb') { if (!S.cfg || !openGate || $('dlg').open) return; open('voz', 1) } else if (oido) { oido.listo(); return } oir(vozUI[b.id === 'dmic' ? 'dmic' : 'vmic']()) });
@@ -2960,4 +2961,4 @@ async function start(d = {}) {
 hot?.snapshot(() => ({ tab, dlg: dlg && { f: dlg.f, a: dlg.a, v: vals() } }));
 hot?.ready ? hot.ready(start) : start(hot?.data ?? {});
 }
-/*V238*/
+/*V239*/
