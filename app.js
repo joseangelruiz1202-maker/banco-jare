@@ -134,8 +134,8 @@ function lockNow(manual) { if (window.JARE_PRAC?.on || !S.cfg?.lock) return; act
 /* ---------- Pantallas ---------- */
 const sign = t => t.type === 'loan' || t.type === 'tras' || t.type === 'cong' || t.type === 'desc' || (t.to && (t.type === 'prs' || t.type === 'abo')) ? 0 : t.type === 'ajuste' ? Math.sign(t.amt) : ['sin', 'ing', 'sal', 'abo'].includes(t.type) ? 1 : -1;
 const allTx = () => [...S.tx, ...S.loans.map(l => ({ id: l.id, type: 'loan', amt: l.amt, acc: l.dst, to: l.src, d: l.d, at: l.at, note: l.name }))].sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : b.at - a.at);
-// Color por tipo: congelado azul, entre mis cuentas morado, otro ingreso verde
-const TCO = { cong: '#5698ff', desc: '#5698ff', tras: '#ab88f6', ing: '#94cb62' }, tlC = (t, r = []) => { const c = TCO[t.type], x = r.filter(Boolean).join(', '); return (c ? `<span class="tco" style="color:${c};font-weight:600">${esc(TL(t))}</span>` : esc(TL(t))) + (x ? esc(', ' + x) : '') };
+// Color por tipo: congelado azul, entre mis cuentas morado, otro ingreso verde, salario verde vivo, SINPE naranja
+const TCO = { cong: '#5698ff', desc: '#5698ff', tras: '#ab88f6', ing: '#94cb62', trin: '#94cb62', sal: '#2fd672', sin: '#ff9f43', sout: '#ff9f43' }, tlC = (t, r = []) => { const c = TCO[tyK(t)], x = r.filter(Boolean).join(', '); return (c ? `<span class="tco" style="color:${c};font-weight:600">${esc(TL(t))}</span>` : esc(TL(t))) + (x ? esc(', ' + x) : '') };
 const row = t => {
   const s = sign(t), where = t.type === 'loan' || t.type === 'desc' || (t.type === 'abo' && t.to) ? name(t.to) + ' → ' + name(t.acc) : t.to ? name(t.acc) + ' → ' + name(t.to) : name(t.acc);
   return `<button class="row" data-f="ver" data-a="${esc(t.id)}"><span><b>${esc(t.note || TL(t))}</b><small>${tlC(t, [t.type === 'gasto' ? '' : t.cat, where, nuT(t)])}${t.ret ? ' <b style="color:var(--red);font-weight:600;display:inline">Bloqueado</b>' : ''}${feS(t)}</small></span><span class="n ${s > 0 ? 'pos' : s < 0 ? 'neg' : ''}">${s > 0 ? '+' : s < 0 ? '−' : ''}${money(Math.abs(t.amt))}</span></button>`;
@@ -3049,4 +3049,4 @@ async function start(d = {}) {
 hot?.snapshot(() => ({ tab, dlg: dlg && { f: dlg.f, a: dlg.a, v: vals() } }));
 hot?.ready ? hot.ready(start) : start(hot?.data ?? {});
 }
-/*V251*/
+/*V252*/
