@@ -1,6 +1,15 @@
 {
  "L": [
   {
+   "i": "nuevo1",
+   "f": "guia-nuevo1.mp4",
+   "t": "Lo nuevo: sugerir y preguntar",
+   "s": "Menos de un minuto",
+   "c": {
+    "sug": 4.9
+   }
+  },
+  {
    "i": "guia2",
    "f": "guia.mp4",
    "t": "Guía completa, de principio a fin",
@@ -10,31 +19,79 @@
    "i": "menu1b",
    "f": "guia-menu1.mp4",
    "t": "Menú: Pagos",
-   "s": "2 minutos. SINPE, tarjetas, deudas, vales"
+   "s": "2 minutos. SINPE, tarjetas, deudas, vales",
+   "c": {
+    "sino": 12.5,
+    "cards": 21.3,
+    "debo": 32.0,
+    "vale": 40.3,
+    "subs": 48.3,
+    "cal": 56.7,
+    "efe": 64.1,
+    "facts": 72.2,
+    "divl": 80.8,
+    "prests": 88.2,
+    "edi": 96.6
+   }
   },
   {
    "i": "menu2b",
    "f": "guia-menu2.mp4",
    "t": "Menú: Ahorro",
-   "s": "Minuto y medio. Sobres, metas, prestarme"
+   "s": "Minuto y medio. Sobres, metas, prestarme",
+   "c": {
+    "con": 12.3,
+    "apre": 19.1,
+    "sobres": 29.7,
+    "rsvs": 39.7,
+    "metas": 48.9,
+    "crec": 56.9,
+    "tops": 65.7,
+    "cam": 75.1
+   }
   },
   {
    "i": "menu3b",
    "f": "guia-menu3.mp4",
    "t": "Menú: Trabajo",
-   "s": "Un minuto. Quincena, salario, la Caja"
+   "s": "Un minuto. Quincena, salario, la Caja",
+   "c": {
+    "pilo": 12.8,
+    "slr": 25.8,
+    "ccaj": 34.4,
+    "gana": 42.4
+   }
   },
   {
    "i": "menu4b",
    "f": "guia-menu4.mp4",
    "t": "Menú: Análisis",
-   "s": "Poco más de un minuto. Patrimonio, moto, dólar"
+   "s": "Poco más de un minuto. Patrimonio, moto, dólar",
+   "c": {
+    "huec": 12.8,
+    "ente": 20.5,
+    "patri": 28.9,
+    "cmn": 38.1,
+    "gasb": 46.2,
+    "moto": 54.2,
+    "fx": 61.8
+   }
   },
   {
    "i": "menu5b",
    "f": "guia-menu5.mp4",
    "t": "Menú: Más",
-   "s": "Poco más de un minuto. Correo, WhatsApp, papeles"
+   "s": "Poco más de un minuto. Correo, WhatsApp, papeles",
+   "c": {
+    "corh": 12.3,
+    "wasa": 20.9,
+    "fipg": 29.4,
+    "prot": 38.6,
+    "pape": 46.8,
+    "regs": 54.1,
+    "lista": 61.1,
+    "juego": 66.9
+   }
   },
   {
    "i": "dueno1",
