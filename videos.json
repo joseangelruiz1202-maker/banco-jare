@@ -1,0 +1,47 @@
+{
+ "L": [
+  {
+   "i": "guia2",
+   "f": "guia.mp4",
+   "t": "Guía completa, de principio a fin",
+   "s": "6 minutos y medio"
+  },
+  {
+   "i": "menu1a",
+   "f": "guia-menu1.mp4",
+   "t": "Menú: Principal",
+   "s": "2 minutos. Tarjetas, sobres, quincena, dólar"
+  },
+  {
+   "i": "menu2a",
+   "f": "guia-menu2.mp4",
+   "t": "Menú: Herramientas",
+   "s": "2 minutos. Moto, deudas, metas, salario"
+  },
+  {
+   "i": "menu3a",
+   "f": "guia-menu3.mp4",
+   "t": "Menú: Mi plan",
+   "s": "Poco más de un minuto. Reservas, mi día, a plazos"
+  },
+  {
+   "i": "menu4a",
+   "f": "guia-menu4.mp4",
+   "t": "Menú: Control",
+   "s": "2 minutos y medio. Corregir, correo, vales, tiquetes"
+  },
+  {
+   "i": "menu5a",
+   "f": "guia-menu5.mp4",
+   "t": "Menú: Más",
+   "s": "Minuto y medio. Firmar, ganar más, protegerme"
+  },
+  {
+   "i": "dueno1",
+   "f": "guia-dueno.mp4",
+   "t": "Guía del dueño",
+   "s": "2 minutos y medio",
+   "d": 1
+  }
+ ]
+}
