@@ -1,4 +1,4 @@
-const V = 272, F = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'manifest.json', 'novedades.json', 'logo.webp', 'logo-v.webp', 'icono-180.png', 'icono-192.png', 'icono-512.png'];
+const V = 273, F = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'manifest.json', 'novedades.json', 'logo.webp', 'logo-v.webp', 'icono-180.png', 'icono-pv.png', 'guia-icono.html', 'manifest-m.json', 'logo-h.webp', 'icono-192.png', 'icono-512.png'];
 const SELLO = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'novedades.json'];
 // Cada versión se guarda aparte. La app usa la que dice 'jare-cfg' y solo cambia cuando la persona toca Actualizar
 const cfg = () => caches.open('jare-cfg'), usada = async () => { const r = await (await cfg()).match('v'); return r ? r.text() : null };
@@ -18,9 +18,9 @@ self.addEventListener('activate', e => e.waitUntil((async () => {
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   const mine = e.request.url.startsWith(self.registration.scope);
-  if (!mine || /\/(?:guia[\w-]*|videos)\.\w+(\?|$)/.test(e.request.url)) return;   // lo único de afuera es la conexión con el correo, y es opcional
+  if (!mine || /\/(?:guia[\w-]*\.(?:mp4|jpg)|videos\.json)(\?|$)/.test(e.request.url)) return;   // lo único de afuera es la conexión con el correo, y es opcional
   e.respondWith((async () => {
-    const u = await usada(), r = u && await (await caches.open(u)).match(e.request.mode === 'navigate' ? 'index.html' : e.request, { ignoreSearch: true });
+    const u = await usada(), r = u && await (await caches.open(u)).match(e.request.mode === 'navigate' ? /guia-icono/.test(e.request.url) ? 'guia-icono.html' : 'index.html' : e.request, { ignoreSearch: true });
     return r || fetch(e.request);
   })());
 });
