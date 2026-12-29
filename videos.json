@@ -1,12 +1,13 @@
 {
  "L": [
   {
-   "i": "nuevo1",
+   "i": "nuevo2",
    "f": "guia-nuevo1.mp4",
-   "t": "Lo nuevo: sugerir y preguntar",
-   "s": "Menos de un minuto",
+   "t": "Lo nuevo: sugerir, preguntar y SINPE",
+   "s": "Un minuto",
    "c": {
-    "sug": 4.9
+    "sug": 4.2,
+    "sino": 42.5
    }
   },
   {
@@ -78,19 +79,20 @@
    }
   },
   {
-   "i": "menu5b",
+   "i": "menu5c",
    "f": "guia-menu5.mp4",
    "t": "Menú: Más",
-   "s": "Poco más de un minuto. Correo, WhatsApp, papeles",
+   "s": "Minuto y medio. Sugerencias, correo, papeles",
    "c": {
-    "corh": 12.3,
-    "wasa": 20.9,
-    "fipg": 29.4,
-    "prot": 38.6,
-    "pape": 46.8,
-    "regs": 54.1,
-    "lista": 61.1,
-    "juego": 66.9
+    "sugi": 12.3,
+    "corh": 21.5,
+    "wasa": 30.1,
+    "fipg": 38.6,
+    "prot": 47.8,
+    "pape": 56.0,
+    "regs": 63.4,
+    "lista": 70.4,
+    "juego": 76.1
    }
   },
   {
