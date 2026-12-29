@@ -1,4 +1,4 @@
-const V = 279, F = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'manifest.json', 'novedades.json', 'logo.webp', 'logo-v.webp', 'icono-180.png', 'icono-pv.png', 'guia-icono.html', 'manifest-m.json', 'logo-h.webp', 'logo-oficial.webp', 'fondo-pv.webp', 'icono-192.png', 'icono-512.png'];
+const V = 280, F = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'manifest.json', 'novedades.json', 'logo.webp', 'logo-v.webp', 'icono-180.png', 'icono-pv.png', 'guia-icono.html', 'manifest-m.json', 'logo-h.webp', 'logo-oficial.webp', 'fondo-pv.webp', 'icono-192.png', 'icono-512.png'];
 const SELLO = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'novedades.json'];
 // Cada versión se guarda aparte. La app usa la que dice 'jare-cfg' y solo cambia cuando la persona toca Actualizar
 const cfg = () => caches.open('jare-cfg'), usada = async () => { const r = await (await cfg()).match('v'); return r ? r.text() : null };
@@ -14,6 +14,8 @@ self.addEventListener('activate', e => e.waitUntil((async () => {
   const nu = +u.slice(5), L = (await caches.keys()).filter(k => /^jare-\d+$/.test(k)).sort((a, b) => b.slice(5) - a.slice(5)); let q = 0; for (const k of L) if (k !== u && (+k.slice(5) < nu || ++q > 4)) await caches.delete(k);
   await caches.delete('jare-letra');
   await self.clients.claim();
+  // Un Safari con una versión vieja tapaba la página del ícono nuevo: al llegar esta versión, se vuelve a abrir sola
+  for (const w of await self.clients.matchAll({ type: 'window' })) if (/guia-icono/.test(w.url)) w.navigate(w.url).catch(() => { });
 })()));
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
