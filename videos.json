@@ -1,13 +1,20 @@
 {
  "L": [
   {
-   "i": "nuevo2",
+   "i": "presenta",
+   "f": "guia-presenta.mp4",
+   "t": "Qué es Pura Vida CR",
+   "s": "44 segundos, con música"
+  },
+  {
+   "i": "nuevo3",
    "f": "guia-nuevo1.mp4",
-   "t": "Lo nuevo: sugerir, preguntar y SINPE",
-   "s": "Un minuto",
+   "t": "Lo nuevo: nombre, ícono y sugerencias",
+   "s": "Minuto y medio",
    "c": {
-    "sug": 4.2,
-    "sino": 42.5
+    "icon": 9.0,
+    "sug": 28.3,
+    "sino": 66.5
    }
   },
   {
@@ -17,7 +24,7 @@
    "s": "6 minutos y medio"
   },
   {
-   "i": "menu1b",
+   "i": "pv1",
    "f": "guia-menu1.mp4",
    "t": "Menú: Pagos",
    "s": "2 minutos. SINPE, tarjetas, deudas, vales",
@@ -36,7 +43,7 @@
    }
   },
   {
-   "i": "menu2b",
+   "i": "pv2",
    "f": "guia-menu2.mp4",
    "t": "Menú: Ahorro",
    "s": "Minuto y medio. Sobres, metas, prestarme",
@@ -52,7 +59,7 @@
    }
   },
   {
-   "i": "menu3b",
+   "i": "pv3",
    "f": "guia-menu3.mp4",
    "t": "Menú: Trabajo",
    "s": "Un minuto. Quincena, salario, la Caja",
@@ -64,7 +71,7 @@
    }
   },
   {
-   "i": "menu4b",
+   "i": "pv4",
    "f": "guia-menu4.mp4",
    "t": "Menú: Análisis",
    "s": "Poco más de un minuto. Patrimonio, moto, dólar",
@@ -79,7 +86,7 @@
    }
   },
   {
-   "i": "menu5c",
+   "i": "pv5",
    "f": "guia-menu5.mp4",
    "t": "Menú: Más",
    "s": "Minuto y medio. Sugerencias, correo, papeles",
