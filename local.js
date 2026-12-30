@@ -1,5 +1,5 @@
 // Guarda todo en este teléfono, sin servidor
-window.JARE_V = 300; window.JARE_T = '14.13.8.3';
+window.JARE_V = 301; window.JARE_T = '14.13.8.4';
 // Modo práctica: todo lo que se guarda va a una memoria aparte con datos inventados. Lo real ni se lee ni se toca
 let PRAC = false; try { if (sessionStorage.pvcj_prac) { const real = window.localStorage, soc = real.getItem('banco_soc'), tm = real.getItem('banco_tema'); let M; try { M = JSON.parse(sessionStorage.pvcj_pd) } catch { } M = Object.assign(Object.create(null), M || pracD(soc, tm)); const gu = () => { try { sessionStorage.pvcj_pd = JSON.stringify(M) } catch { } }, X = { getItem: k => k in M ? M[k] : null, setItem: (k, v) => { M[k] = String(v); gu() }, removeItem: k => { delete M[k]; gu() }, clear: () => { for (const k in M) delete M[k]; gu() }, key: i => Object.keys(M)[i] ?? null };
   const px = new Proxy(M, { get: (t, k) => k === 'length' ? Object.keys(t).length : X[k] || t[k], set: (t, k, v) => { t[k] = String(v); gu(); return true }, deleteProperty: (t, k) => { delete t[k]; gu(); return true } }); Object.defineProperty(window, 'localStorage', { value: px, configurable: true }); if (window.localStorage !== px) throw 0; PRAC = true; gu() } } catch (e) { PRAC = false; try { delete sessionStorage.pvcj_prac; delete sessionStorage.pvcj_pd } catch { } }
