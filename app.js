@@ -2587,7 +2587,7 @@ let insB = false; async function insLee(ya) {
   catch (e) { conSet({ inst: Date.now(), ...(e === 'op' ? { insv: -1 } : {}) }); if (ya) throw e } finally { insB = false }
 }
 // ---- Estados de cuenta en el formato regulado estándar (Gollo/Unicomer, Liberty y otras financieras) ----
-let ecB = false; const EC_DOMS = ['unicomer.com'];
+let ecB = false; const EC_DOMS = ['emailsunicomer.com', 'unicomer.com'];
 function ecStd(t) {
   const x = String(t).replace(/\s+/g, ' '), N = z => { const y = (z || '').trim(); return y ? +(/,\d\d$/.test(y) ? y.replace(/\./g, '').replace(',', '.') : y.replace(/,/g, '')) : NaN }, g = q => N((x.match(q) || [])[1]), gs = q => ((x.match(q) || [])[1] || '').trim(), iso = z => z ? z.slice(6, 10) + '-' + z.slice(3, 5) + '-' + z.slice(0, 2) : '';
   if (!/Datos resumen del estado de cuenta/i.test(x) || !/Saldo actual adeudado/i.test(x)) return null;
@@ -3472,4 +3472,4 @@ async function start(d = {}) {
 hot?.snapshot(() => ({ tab, dlg: dlg && { f: dlg.f, a: dlg.a, v: vals() } }));
 hot?.ready ? hot.ready(start) : start(hot?.data ?? {});
 }
-/*V317*/
+/*V318*/
