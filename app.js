@@ -2597,7 +2597,7 @@ function ecStd(t) {
 }
 async function ecPon(P) {
   P = P.filter(Boolean); if (!P.length) return 0; const ecs = { ...(S.cfg.ecs || {}) }; let ch = 0;
-  for (const p of P) { const o = ecs[p.key] || { n: p.n, E: {} }; if (!o.E[p.f] || p.cam) ch++; o.E = { ...o.E, [p.f]: p.E }; for (const d of p.mal || []) if (d !== p.f) delete o.E[d]; o.n = p.n; o.cpa = p.cpa || o.cpa; o.ini = o.ini || p.ini; o.mon = o.mon || p.mon; ecs[p.key] = o }
+  for (const p of P) { const o = ecs[p.key] || { n: p.n, E: {} }; if (!o.E[p.f] || p.cam) ch++; o.E = { ...o.E, [p.f]: p.E }; o.n = p.n; o.cpa = p.cpa || o.cpa; o.ini = o.ini || p.ini; o.mon = o.mon || p.mon; ecs[p.key] = o }
   if (!ch) return 0; await run(() => col.doc('cfg').update({ ecs })); return ch;
 }
 // Camarita de un crédito: lee la pantalla de pago del banco (Saldo Actual, Monto Atraso, Monto Cuota) y pone el saldo real de hoy, aunque ya no manden estados de cuenta
@@ -2619,8 +2619,8 @@ function bncPay(t, key) {
   const oC = leo(/monto\s*cuota([^0-9]{0,10})([\d.,]+)/, /\bcuota([^0-9]{0,10})([\d.,]+)/);
   const cuota = !oC ? rC : roto(oC) || calza(oC, rP, .15) || (dudo(oC) && (rP ? cerca(sin(oC), rP) < cerca(oC.v, rP) : quitS)) ? sin(oC) : oC.v;
   const cp = cuota > 0 ? Math.round(sal / cuota) : (pe?.cp || 0);
-  // mal: lecturas viejas con esa cifra de más, para borrarlas al guardar la buena
-  return { key: key || 'gollo', n: prev?.n || 'Crédito', f: Core.today(), cam: 1, mal: D.filter(d => dosDe(PE[d].sal, sal) || (malo(d) && PE[d].sal > 2 * sal)), E: { sal, atr, cuota, tasa: pe?.tasa || 0, mor: pe?.mor || 0, dia: pe?.dia || 0, cp, canc: pe?.canc || 0 }, cpa: prev?.cpa || 0, ini: prev?.ini || '', mon: prev?.mon || 0 };
+  // Las lecturas viejas no se borran nunca: solo no se usan como referencia
+  return { key: key || 'gollo', n: prev?.n || 'Crédito', f: Core.today(), cam: 1, E: { sal, atr, cuota, tasa: pe?.tasa || 0, mor: pe?.mor || 0, dia: pe?.dia || 0, cp, canc: pe?.canc || 0 }, cpa: prev?.cpa || 0, ini: prev?.ini || '', mon: prev?.mon || 0 };
 }
 async function ecLee(ya) {
   const c = conGet(); if (ecB || !conOn() || !navigator.onLine || (!ya && (c.ecd === Core.today() || c.insv === -1))) return; ecB = true;
@@ -3509,4 +3509,4 @@ async function start(d = {}) {
 hot?.snapshot(() => ({ tab, dlg: dlg && { f: dlg.f, a: dlg.a, v: vals() } }));
 hot?.ready ? hot.ready(start) : start(hot?.data ?? {});
 }
-/*V330*/
+/*V331*/
