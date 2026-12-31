@@ -1,1 +1,1 @@
-{"v": 319, "t": "14.14.1.4", "n": ["La app se actualiza sola sin reiniciar: la nueva versión queda lista y se abre la próxima vez que entrás, sin perder dónde estás", "Ahora ves el estado: Bajando… y luego Actualización lista"]}
+{"v": 320, "t": "14.14.1.5", "n": ["Arreglada la lectura de Goyo: ahora Instacredit y Goyo se leen por separado y 'Buscar en mi correo' re-escanea todo", "La app ya no se actualiza sola: sale un mensajito en el centro con Recargar o Ahora no, y cada quien decide"]}

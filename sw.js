@@ -1,4 +1,4 @@
-const V = 319, F = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'manifest.json', 'novedades.json', 'logo.webp', 'logo-v.webp', 'icono-180.png', 'icono-pv.png', 'guia-icono.html', 'manifest-m.json', 'logo-h.webp', 'logo-oficial.webp', 'fondo-pv.webp', 'icono-192.png', 'icono-512.png'];
+const V = 320, F = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'manifest.json', 'novedades.json', 'logo.webp', 'logo-v.webp', 'icono-180.png', 'icono-pv.png', 'guia-icono.html', 'manifest-m.json', 'logo-h.webp', 'logo-oficial.webp', 'fondo-pv.webp', 'icono-192.png', 'icono-512.png'];
 const SELLO = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'novedades.json'];
 // Cada versión se guarda aparte. La app usa la que dice 'jare-cfg' y solo cambia cuando la persona toca Actualizar
 const cfg = () => caches.open('jare-cfg'), usada = async () => { const r = await (await cfg()).match('v'); return r ? r.text() : null };
