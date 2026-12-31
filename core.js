@@ -148,7 +148,7 @@ const Core = {
   // Colilla de pago: lo que cae en la cuenta es el total a pagar
   salary(subject, body) {
     const one = body.replace(/[*|]/g, ' ').replace(/\s+/g, ' '), amt = Core.num(one.match(/Total a pagar: ?₡? ?([\d.,]+)/i)?.[1]), f = one.match(/Emitida el (\d{2})\/(\d{2})\/(\d{4})/i);
-    return { type: 'sal', amt, d: f ? f[3] + '-' + f[2] + '-' + f[1] : null, note: ('Salario ' + (subject.split(':')[1] || '').trim().toLowerCase()).trim(), review: !(amt > 0) };
+    return { type: 'sal', amt, d: f ? f[3] + '-' + f[2] + '-' + f[1] : null, note: ('Salario ' + (subject.split(':')[1] || '').trim().toLowerCase().replace(/\bi+\b/g, x => x.toUpperCase())).trim(), review: !(amt > 0) };
   },
   // Convierte un aviso en movimiento. {skip} no es plata que se movió; {review} hay que completarlo a mano.
   mail(subject, body) {
@@ -194,4 +194,4 @@ const Core = {
   }
 };
 if (typeof module !== 'undefined') module.exports = Core;
-/*V362*/
+/*V363*/
