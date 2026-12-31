@@ -1,1 +1,1 @@
-{"v": 320, "t": "14.14.1.5", "n": ["Arreglada la lectura de Goyo: ahora Instacredit y Goyo se leen por separado y 'Buscar en mi correo' re-escanea todo", "La app ya no se actualiza sola: sale un mensajito en el centro con Recargar o Ahora no, y cada quien decide"]}
+{"v": 321, "t": "14.14.1.6", "n": ["Goyo ahora se lee por la búsqueda normal del correo (no por la función docs), así entra aunque el dominio sea largo"]}

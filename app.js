@@ -2599,7 +2599,7 @@ async function ecPon(P) {
 }
 async function ecLee(ya) {
   const c = conGet(); if (ecB || !conOn() || !navigator.onLine || (!ya && (c.ecd === Core.today() || c.insv === -1))) return; ecB = true;
-  try { const seen = new Set(c.ecv || []), skip = ya ? [] : [...seen]; let n = 0; for (const d of EC_DOMS) { const got = []; for (let i = 0; i < 9; i++) { const j = await nubeAsk({ op: 'docs', d, ya: [...skip, ...got] }); if (!j.L?.length) break; const P = []; for (const z of j.L) { got.push(z.id); const p = await pdfCid(Uint8Array.from(atob(z.x), q => q.charCodeAt(0))).then(ecStd).catch(() => null); if (p) seen.add(z.id); P.push(p) } n += await ecPon(P) } } conSet({ ecd: Core.today(), ecv: [...seen].slice(-120) }); if (n && !dlg) toast('Estados de cuenta al día') } catch (e) { conSet({ ecd: Core.today() }); if (e === 'op') conSet({ insv: -1 }); if (ya) throw e } finally { ecB = false }
+  try { const seen = new Set(c.ecv || []); let n = 0; for (const d of EC_DOMS) { const msgs = []; let b = null, s = 1200 * 864e5; for (let pg = 0; pg < 4; pg++) { let r; try { r = await nubeAsk({ op: 'correos', q: 'from:' + d + ' subject:"estado de cuenta"', b, s }) } catch (e) { console.warn(e); break } for (const m of (r.L || [])) if (!msgs.some(z => z.id === m.id)) msgs.push(m); if (!r.sigue) break; b = r.sigue; s = r.s || s } for (const m of msgs) { if (!ya && seen.has(m.id)) continue; try { const lj = await nubeAsk({ op: 'leer', id: m.id }); const fi = (lj.f || []).findIndex(nm => /\.pdf$/i.test(nm)); if (fi < 0) continue; const z = await nubeAsk({ op: 'adj', id: m.id, i: fi }); const p = await pdfCid(Uint8Array.from(atob(z.x), q => q.charCodeAt(0))).then(ecStd).catch(() => null); if (p) { seen.add(m.id); n += await ecPon([p]) } } catch (e) { console.warn(e) } } } conSet({ ecd: Core.today(), ecv: [...seen].slice(-150) }); if (n && !dlg) toast('Estados de cuenta al día') } catch (e) { conSet({ ecd: Core.today() }); if (ya) throw e } finally { ecB = false }
 }
 const crediHtml = key => { const o = (S.cfg.ecs || {})[key]; if (!o?.E || !Object.keys(o.E).length) return `<h2>Crédito</h2><p class="mut">Todavía no hay estados de cuenta de este crédito. Cargá uno en Estados de cuenta.</p><button type="button" class="btn alt" data-f="ecta">Estados de cuenta</button>${end('')}`;
   const D = Object.keys(o.E).sort(), z = D.at(-1), e = o.E[z], intMes = Math.round((e.atr || 0) * (e.mor || 0) / 1200 + Math.max(0, e.sal - (e.atr || 0)) * (e.tasa || 0) / 1200), cuotasAtr = e.cuota ? Math.round((e.atr || 0) / e.cuota) : 0, l = (n, x, s) => `<div class="row" style="min-height:0;padding-block:9px"><span>${n}${s ? `<small style="display:block;color:var(--mut)">${s}</small>` : ''}</span><span class="n">${x}</span></div>`;
@@ -3467,4 +3467,4 @@ async function start(d = {}) {
 hot?.snapshot(() => ({ tab, dlg: dlg && { f: dlg.f, a: dlg.a, v: vals() } }));
 hot?.ready ? hot.ready(start) : start(hot?.data ?? {});
 }
-/*V320*/
+/*V321*/
