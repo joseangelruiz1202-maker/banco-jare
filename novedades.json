@@ -1,1 +1,1 @@
-{"v": 376, "t": "14.15.7.14", "n": ["Sacar plata de un sobre ya no crea préstamos. Solo hay préstamo si entrás a Prestarme", "Al sacar de un sobre decís para dónde va: usarla, pagar un préstamo o pasarla a otro sobre", "Cada préstamo muestra la revisión del pago: de cuál sobre salió, a cuál entró y si ya quedó pagado", "El motivo ahora acepta hasta 200 letras"]}
+{"v": 377, "t": "14.15.7.15", "n": ["Tu cuenta del BN muestra cuánto hay en los sobres y cuánto en la cuenta, sobre por sobre", "Cuadrar BN pide solo el saldo de la cuenta. Los sobres se suman solos y no se tocan"]}
