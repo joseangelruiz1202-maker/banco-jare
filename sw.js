@@ -1,11 +1,13 @@
-const V = 356, F = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'manifest.json', 'novedades.json', 'logo.webp', 'logo-v.webp', 'icono-180.png', 'icono-pv.png', 'guia-icono.html', 'manifest-m.json', 'logo-h.webp', 'logo-oficial.webp', 'fondo-pv.webp', 'icono-192.png', 'icono-512.png'];
+const V = 357, F = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'manifest.json', 'novedades.json', 'logo.webp', 'logo-v.webp', 'icono-180.png', 'icono-pv.png', 'guia-icono.html', 'manifest-m.json', 'logo-h.webp', 'logo-oficial.webp', 'fondo-pv.webp', 'icono-192.png', 'icono-512.png'];
 const SELLO = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'novedades.json'];
 // Cada versión se guarda aparte. La app usa la que dice 'jare-cfg' y solo cambia cuando la persona toca Actualizar
 const cfg = () => caches.open('jare-cfg'), usada = async () => { const r = await (await cfg()).match('v'); return r ? r.text() : null };
 self.addEventListener('install', e => e.waitUntil((async () => {
   const c = await caches.open('jare-' + V);
   // Cada archivo trae su número. Si el servidor todavía da uno viejo, espera y lo vuelve a pedir: nunca quedan mezclados
-  for (const u of F) { let r, ok = false; for (let i = 0; i < 6 && !ok; i++) { if (i) await new Promise(z => setTimeout(z, 5000)); r = await fetch(u + '?v=' + V + (i ? '-' + i : ''), { cache: 'reload' }).catch(() => null); if (!r?.ok) continue; const t = SELLO.includes(u) ? await r.clone().text() : ''; ok = !t || (u === 'novedades.json' ? JSON.parse(t).v === V : new RegExp('V(?: = )?' + V + '\\b').test(t)) } if (!ok) throw Error(u); await c.put(u, r) }
+  // Baja todo a la vez y sigue donde quedó: lo que ya bajó completo de esta versión no se vuelve a pedir
+  const uno = async u => { if (await c.match(u)) return; let r, ok = false; for (let i = 0; i < 6 && !ok; i++) { if (i) await new Promise(z => setTimeout(z, 4000)); r = await fetch(u + '?v=' + V + (i ? '-' + i : ''), { cache: 'reload' }).catch(() => null); if (!r?.ok) continue; const t = SELLO.includes(u) ? await r.clone().text().catch(() => '') : ' '; ok = !SELLO.includes(u) || (u === 'novedades.json' ? (x => { try { return JSON.parse(x).v === V } catch { return false } })(t) : new RegExp('V(?: = )?' + V + '\\b').test(t)) } if (!ok) throw Error(u); await c.put(u, r) };
+  const G = [...F]; await Promise.all([0, 1, 2, 3, 4].map(async () => { while (G.length) await uno(G.shift()) }));
   await c.put('lista', new Response('ok')); await self.skipWaiting();
 })()));
 self.addEventListener('activate', e => e.waitUntil((async () => {
@@ -19,6 +21,7 @@ self.addEventListener('activate', e => e.waitUntil((async () => {
 })()));
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
+  if (/[?&](nc=|v=\d+-p)/.test(e.request.url)) return;   // preguntas al servidor por la última versión: nunca se contestan con lo guardado
   const mine = e.request.url.startsWith(self.registration.scope);
   if (!mine || /\/(?:guia[\w-]*\.(?:mp4|jpg)|videos\.json)(\?|$)/.test(e.request.url)) return;   // lo único de afuera es la conexión con el correo, y es opcional
   e.respondWith((async () => {
