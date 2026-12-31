@@ -497,9 +497,10 @@ async function lookUpd() {
   try { for (const n of (await caches.keys()).map(k => +(/^jare-(\d+)$/.exec(k)?.[1] || 0)).filter(n => n > VER).sort((x, y) => y - x)) { const c = await caches.open('jare-' + n); if (!await c.match('lista')) continue; if (upd?.v === n) return pintaUpd(); const nov = await (await c.match('novedades.json'))?.json().catch(() => null); upd = { v: n, n: nov?.n || [], t: nov?.t }; updBaj = false; pintaUpd(); if (openGate && tab === 'inicio') render(); return } if (upd) { upd = null; pintaUpd() } } catch { }
 }
 // Aviso de versión nueva, siempre arriba. Después: lo aparta media hora o hasta que volvás a abrir la app
-let updBaj = false, updSeen = 0, _updShownV = 0;
-const updpEl = () => { let e = document.getElementById('updp'); if (!e) { e = document.createElement('div'); e.id = 'updp'; e.hidden = true; e.style.cssText = 'position:fixed;right:10px;top:calc(env(safe-area-inset-top,0px) + 52px);z-index:70;width:min(44vw,158px);background:var(--pan2);border-radius:13px;padding:7px 9px 7px;text-align:center;box-shadow:0 10px 30px #000c,inset 0 0 0 1px var(--line)'; document.body.appendChild(e) } return e };
-const pintaUpd = () => { const e = updpEl(); const show = !!upd && openGate && !dlg && updSeen !== upd.v; if (!show) { if (!e.hidden) e.hidden = true; _updShownV = 0; return } if (_updShownV === upd.v && !e.hidden) return; _updShownV = upd.v; e.hidden = false; e.innerHTML = '<div style="font-size:10px;font-weight:600;line-height:1.15">Hay una nueva versión</div><div class="n" style="font-size:13px;font-weight:700;margin:1px 0">' + esc(verTxt(upd.v)) + '</div><div class="mut" style="font-size:9.5px;margin-bottom:5px">¿Deseás recargarla?</div><div style="display:flex;gap:5px"><button type="button" id="updno" class="btn alt" style="flex:1;min-height:26px;font-size:11px;padding:0">Ahora no</button><button type="button" id="updyes" class="btn" style="flex:1;min-height:26px;font-size:11px;padding:0">Recargar</button></div>'; e.querySelector('#updno').onclick = () => { updSeen = upd.v; e.hidden = true }; e.querySelector('#updyes').onclick = async () => { const b = e.querySelector('#updyes'); if (b.disabled) return; b.disabled = true; b.textContent = 'Un momento…'; try { await F.nueva.save() } catch (x) { b.disabled = false; b.textContent = 'Recargar'; toast(x?.say || 'No se pudo. Probá otra vez.') } } };
+let updBaj = false, updZ = 0;
+const pintaUpd = () => { const e = $('updb'); if (!e) return; const show = !!upd && openGate && Date.now() > updZ; if (e.hidden === show) e.hidden = !show; if (!show) return; const h = 'Pasás a la <b class="n" style="display:inline;font-size:inherit">' + esc(verTxt(upd.v)) + '</b><br>Tenés la <span class="n">' + esc(window.JARE_T || verTxt(VER)) + '</span>'; if (e._h !== h) $('updt').innerHTML = e._h = h };
+$('updn').onclick = () => { updZ = Date.now() + 18e5; pintaUpd() };
+$('updy').onclick = async () => { const b = $('updy'); if (b.disabled) return; b.disabled = true; b.textContent = 'Un momento…'; try { if (await F.nueva.save() !== 'keep') { b.disabled = false; b.textContent = 'Actualizar' } } catch (e) { b.disabled = false; b.textContent = 'Actualizar'; toast(e?.say || 'No se pudo. Probá otra vez.') } };
 async function checkUpd() { try { const g = await navigator.serviceWorker?.getRegistration(); await g?.update(); const w = g?.installing || g?.waiting; if (w) { updBaj = true; w.addEventListener('statechange', () => { if (w.state === 'activated') lookUpd() }) } } catch { } await lookUpd() }
 if (LOCAL && /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone && $('saf')) $('saf').hidden = false;
 if (LOCAL) { setTimeout(checkUpd, 2500); setInterval(checkUpd, 6e4); setInterval(pintaUpd, 3000); document.addEventListener('visibilitychange', () => { if (!document.hidden) { pintaUpd(); checkUpd() } }) }
@@ -2596,19 +2597,30 @@ function ecStd(t) {
 }
 async function ecPon(P) {
   P = P.filter(Boolean); if (!P.length) return 0; const ecs = { ...(S.cfg.ecs || {}) }; let ch = 0;
-  for (const p of P) { const o = ecs[p.key] || { n: p.n, E: {} }; if (!o.E[p.f]) ch++; o.E = { ...o.E, [p.f]: p.E }; o.n = p.n; o.cpa = p.cpa || o.cpa; o.ini = o.ini || p.ini; o.mon = o.mon || p.mon; ecs[p.key] = o }
+  for (const p of P) { const o = ecs[p.key] || { n: p.n, E: {} }; if (!o.E[p.f] || p.cam) ch++; o.E = { ...o.E, [p.f]: p.E }; for (const d of p.mal || []) if (d !== p.f) delete o.E[d]; o.n = p.n; o.cpa = p.cpa || o.cpa; o.ini = o.ini || p.ini; o.mon = o.mon || p.mon; ecs[p.key] = o }
   if (!ch) return 0; await run(() => col.doc('cfg').update({ ecs })); return ch;
 }
 // Camarita de un crédito: lee la pantalla de pago del banco (Saldo Actual, Monto Atraso, Monto Cuota) y pone el saldo real de hoy, aunque ya no manden estados de cuenta
+// La cámara a veces lee el signo ₡ como un 2 o un 1 pegado al número (₡345,000 sale 2345,000). Aquí se quita esa cifra cuando no calza
+const dosDe = (a, b) => b >= 1000 && String(Math.floor(a)).slice(1) === String(Math.floor(b));
 function bncPay(t, key) {
-  const low = nz(String(t).replace(/\s+/g, ' ')), amt = re => { const m = low.match(re); return m ? cNum(m[1]) : NaN; };
-  const sal = amt(/saldo\s*actual[^0-9]{0,10}([\d.,]+)/); if (!(sal > 0)) return null;
-  const atr = amt(/monto\s*(?:de\s*)?atraso[^0-9]{0,10}([\d.,]+)/) || amt(/\batraso[^0-9]{0,12}([\d.,]+)/) || 0;
-  let cuota = amt(/monto\s*cuota[^0-9]{0,10}([\d.,]+)/) || amt(/\bcuota[^0-9]{0,10}([\d.,]+)/);
-  const prev = key && (S.cfg.ecs || {})[key], D = prev?.E ? Object.keys(prev.E).sort() : [], pe = D.length ? prev.E[D.at(-1)] : null;
-  if (!(cuota > 0)) cuota = pe?.cuota || 0;
-  const tasa = pe?.tasa || 0, mor = pe?.mor || 0, dia = pe?.dia || 0, atrN = atr > 0 ? atr : 0, cp = cuota > 0 ? Math.round(sal / cuota) : (pe?.cp || 0);
-  return { key: key || 'gollo', n: prev?.n || 'Crédito', f: Core.today(), E: { sal, atr: atrN, cuota, tasa, mor, dia, cp, canc: pe?.canc || 0 }, cpa: prev?.cpa || 0, ini: prev?.ini || '', mon: prev?.mon || 0 };
+  const low = nz(String(t).replace(/\s+/g, ' ')), leo = (...R) => { for (const re of R) { const m = low.match(re), v = m ? cNum(m[2]) : 0; if (v > 0) return { v, s: m[2], g: /[¢₡€$c]\s*$/i.test(m[1]) } } return null };
+  // Cuatro cifras antes de la primera separación de miles no existe: la primera es el signo
+  const roto = o => /^\d{4}[.,]\d{3}(?!\d)/.test(o.s), sin = o => cNum(o.s.slice(1)), cerca = (a, r) => Math.abs(Math.log(a / r));
+  const prev = key && (S.cfg.ecs || {})[key], PE = prev?.E || {}, D = Object.keys(PE).sort();
+  const malo = d => D.some(x => x !== d && dosDe(PE[d].cuota, PE[x].cuota)), buenos = D.filter(d => !malo(d));
+  const oS = leo(/saldo\s*actual([^0-9]{0,10})([\d.,]+)/); if (!oS) return null;
+  const rS = PE[buenos.at(-1)]?.sal || 0, dudo = o => !o.g && /^2/.test(o.s) && sin(o) > 0, calza = (o, r, m) => r > 0 && sin(o) > 0 && cerca(sin(o), r) < m && cerca(o.v, r) > 2 * m;
+  const quitS = roto(oS) || calza(oS, rS, .3) || (dudo(oS) && rS > 0 && cerca(sin(oS), rS) < cerca(oS.v, rS)), sal = quitS ? sin(oS) : oS.v;
+  const ok = buenos.filter(d => !dosDe(PE[d].sal, sal)), pe = PE[ok.at(-1) || D.at(-1)], rC = PE[ok.filter(d => PE[d].cuota > 0).at(-1)]?.cuota || 0;
+  // Sin una cuota guardada, sale del monto, el plazo y la tasa del préstamo
+  const im = (pe?.tasa || 0) / 1200, rP = rC || (prev?.mon > 0 && prev?.cpa > 0 && im > 0 ? prev.mon * im / (1 - (1 + im) ** -prev.cpa) : 0);
+  const oA = leo(/monto\s*(?:de\s*)?atraso([^0-9]{0,10})([\d.,]+)/, /\batraso([^0-9]{0,12})([\d.,]+)/), atr = !oA ? 0 : roto(oA) || (dudo(oA) && oA.v > sal) ? sin(oA) : oA.v;
+  const oC = leo(/monto\s*cuota([^0-9]{0,10})([\d.,]+)/, /\bcuota([^0-9]{0,10})([\d.,]+)/);
+  const cuota = !oC ? rC : roto(oC) || calza(oC, rP, .15) || (dudo(oC) && (rP ? cerca(sin(oC), rP) < cerca(oC.v, rP) : quitS)) ? sin(oC) : oC.v;
+  const cp = cuota > 0 ? Math.round(sal / cuota) : (pe?.cp || 0);
+  // mal: lecturas viejas con esa cifra de más, para borrarlas al guardar la buena
+  return { key: key || 'gollo', n: prev?.n || 'Crédito', f: Core.today(), cam: 1, mal: D.filter(d => dosDe(PE[d].sal, sal) || (malo(d) && PE[d].sal > 2 * sal)), E: { sal, atr, cuota, tasa: pe?.tasa || 0, mor: pe?.mor || 0, dia: pe?.dia || 0, cp, canc: pe?.canc || 0 }, cpa: prev?.cpa || 0, ini: prev?.ini || '', mon: prev?.mon || 0 };
 }
 async function ecLee(ya) {
   const c = conGet(); if (ecB || !conOn() || !navigator.onLine || (!ya && (c.ecd === Core.today() || c.insv === -1))) return; ecB = true;
@@ -3497,4 +3509,4 @@ async function start(d = {}) {
 hot?.snapshot(() => ({ tab, dlg: dlg && { f: dlg.f, a: dlg.a, v: vals() } }));
 hot?.ready ? hot.ready(start) : start(hot?.data ?? {});
 }
-/*V329*/
+/*V330*/
