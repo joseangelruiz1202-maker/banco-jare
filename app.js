@@ -4264,6 +4264,8 @@ if ($('rver')) $('rver').textContent = 'v ' + (window.JARE_T || '');
 (function tic() { const x = horaS(); for (const i of ['rel', 'rel2']) if ($(i)) $(i).textContent = i === 'rel2' && window.JARE_T ? x + '   v ' + window.JARE_T : x; if (relD !== Core.today()) { relD = Core.today(); if (S.ready && openGate && !dlg) render() } setTimeout(tic, 1000 - Date.now() % 1000 + 5) })();
 for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => lastTouch = Date.now(), { passive: true });
 setInterval(() => { if (openGate && !document.hidden) { colLee().catch(() => { }); conRead(); fxLee() } }, 12e4);
+// Al volver de la app del banco revisa seguido por tres minutos, porque el aviso tarda un poco en llegar
+let vueT = Date.now(); document.addEventListener('visibilitychange', () => { if (!document.hidden) vueT = Date.now() }); setInterval(() => { if (openGate && !document.hidden && navigator.onLine && conOn() && Date.now() - vueT < 2e5) conRead() }, 3e4);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && openGate) setTimeout(() => { colLee().catch(() => { }); conRead(); fxLee() }, 600) });
 setInterval(() => { if (openGate && Date.now() - lastTouch > Math.max(3e5, lockMs())) { lockNow(true); return } if (openGate && !document.hidden) actSet(lastTouch); if (S.ready && S.cfg && tab === 'inicio' && !document.hidden) render(); if (!dlg) nag() }, 6e4);
 let charging = false;
@@ -4332,4 +4334,4 @@ async function start(d = {}) {
 hot?.snapshot(() => ({ tab, dlg: dlg && { f: dlg.f, a: dlg.a, v: vals() } }));
 hot?.ready ? hot.ready(start) : start(hot?.data ?? {});
 }
-/*V391*/
+/*V392*/
