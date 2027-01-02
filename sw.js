@@ -1,4 +1,4 @@
-const V = 401, F = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'manifest.json', 'novedades.json', 'logo.webp', 'logo-v.webp', 'icono-180.png', 'icono-pv.png', 'guia-icono.html', 'manifest-m.json', 'logo-h.webp', 'logo-oficial.webp', 'fondo-pv.webp', 'icono-192.png', 'icono-512.png'];
+const V = 402, F = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'manifest.json', 'novedades.json', 'logo.webp', 'logo-v.webp', 'icono-180.png', 'icono-pv.png', 'guia-icono.html', 'manifest-m.json', 'logo-h.webp', 'logo-oficial.webp', 'fondo-pv.webp', 'icono-192.png', 'icono-512.png'];
 const SELLO = ['./', 'index.html', 'local.js', 'core.js', 'app.js', 'novedades.json'];
 // Cada versión se guarda aparte. La app usa la que dice 'jare-cfg' y solo cambia cuando la persona toca Actualizar
 const cfg = () => caches.open('jare-cfg'), usada = async () => { const r = await (await cfg()).match('v'); return r ? r.text() : null };
@@ -35,6 +35,8 @@ self.addEventListener('fetch', e => {
   })());
 });
 
+// El número del ícono sube uno con cada aviso que llega. Al abrir la app se pone el real
+const suma = async () => { try { const c = await cfg(), r = await c.match('n'), n = r ? +await r.text() : 0; if (n < 0 || !self.navigator.setAppBadge) return; await c.put('n', new Response(String(n + 1))); await self.navigator.setAppBadge(n + 1) } catch { } };
 // Aviso de correo: llega cifrado y solo se abre aquí
-self.addEventListener('push', e => { let d = {}; try { d = e.data.json() } catch { } e.waitUntil(self.registration.showNotification(d.t || 'Mi correo', { body: d.b || 'Tenés correo nuevo', icon: 'icono-192.png', badge: 'icono-192.png', tag: d.i || undefined, data: d.i || '' })) });
+self.addEventListener('push', e => { let d = {}; try { d = e.data.json() } catch { } e.waitUntil(Promise.all([suma(), self.registration.showNotification(d.t || 'Mi correo', { body: d.b || 'Tenés correo nuevo', icon: 'icono-192.png', badge: 'icono-192.png', tag: d.i || undefined, data: d.i || '' })])) });
 self.addEventListener('notificationclick', e => { e.notification.close(); e.waitUntil((async () => { const L = await self.clients.matchAll({ type: 'window', includeUncontrolled: true }); if (L[0]) { L[0].postMessage({ cor: 1 }); return L[0].focus() } return self.clients.openWindow('./?c=1') })()) });
